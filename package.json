@@ -1,0 +1,25 @@
+{
+  "name": "letsgo",
+  "private": true,
+  "description": "LetsGo ride-hailing platform: rider app, driver app, admin dashboard and backend",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "check": "turbo run lint typecheck test build",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "validate:asyncapi": "node scripts/validate-asyncapi.mjs",
+    "validate:openapi": "python3 scripts/validate_openapi.py"
+  },
+  "devDependencies": {
+    "@asyncapi/parser": "^3.6.6",
+    "prettier": "^3.10.1",
+    "turbo": "^2.11.11"
+  }
+}

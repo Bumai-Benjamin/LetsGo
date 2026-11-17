@@ -1,0 +1,711 @@
+asyncapi: 3.0.0
+info:
+  title: LetsGo live events
+  version: 0.2.0
+  description: 'Socket.IO events between the LetsGo backend and the rider app, driver app, admin dashboard and trip-share
+    page.
+
+
+    - Operations are written from the backend''s side: receive = an app emits the event; send = the backend emits it.
+
+    - Each message''s name is the Socket.IO event name, such as ride:offer.
+
+    - Connect with the access token in the handshake: io(url, { auth: { token } }). The share page sends its share token with
+    trip:join instead.
+
+    - Events the apps emit are acknowledged with an Ack payload.
+
+    - After reconnecting, apps reload the current trip over HTTPS; the server is always the source of truth.
+
+    - Actions such as accepting an offer or starting a trip go over HTTPS (letsgo-openapi.yaml), never over this connection.
+
+    - Trip sharing and trip chat are built in the first update after launch.'
+defaultContentType: application/json
+servers:
+  production:
+    host: api.letsgo.example
+    protocol: wss
+    pathname: /socket.io
+    description: Production (placeholder domain)
+    security:
+    - $ref: '#/components/securitySchemes/accessToken'
+  local:
+    host: localhost:3000
+    protocol: ws
+    pathname: /socket.io
+    description: Local development
+    security:
+    - $ref: '#/components/securitySchemes/accessToken'
+channels:
+  connection:
+    address: /
+    title: App connection
+    description: Events an app emits on its own Socket.IO connection to the default namespace.
+    messages:
+      driverLocation:
+        $ref: '#/components/messages/driverLocation'
+      driverLocationBatch:
+        $ref: '#/components/messages/driverLocationBatch'
+      sosRaise:
+        $ref: '#/components/messages/sosRaise'
+      tripJoin:
+        $ref: '#/components/messages/tripJoin'
+  driver:
+    address: driver:{driverId}
+    title: Driver room
+    description: Joined automatically by a logged-in driver.
+    parameters:
+      driverId:
+        description: The driver's id
+    messages:
+      rideOffer:
+        $ref: '#/components/messages/rideOffer'
+      rideOfferWithdrawn:
+        $ref: '#/components/messages/rideOfferWithdrawn'
+  trip:
+    address: trip:{tripId}
+    title: Trip room
+    description: Joined automatically by the trip's rider and driver, and by the share page with a valid token.
+    parameters:
+      tripId:
+        description: The trip's id
+    messages:
+      tripStatus:
+        $ref: '#/components/messages/tripStatus'
+      tripDriverLocation:
+        $ref: '#/components/messages/tripDriverLocation'
+      tripMessage:
+        $ref: '#/components/messages/tripMessage'
+      tripFareUpdated:
+        $ref: '#/components/messages/tripFareUpdated'
+  admin:
+    address: admin
+    title: Admin room
+    description: Joined automatically by logged-in staff using the admin dashboard.
+    messages:
+      adminDriverPositions:
+        $ref: '#/components/messages/adminDriverPositions'
+      adminTripUpdated:
+        $ref: '#/components/messages/adminTripUpdated'
+      sosAlert:
+        $ref: '#/components/messages/sosAlert'
+      sosLocation:
+        $ref: '#/components/messages/sosLocation'
+      sosResolved:
+        $ref: '#/components/messages/sosResolved'
+operations:
+  receiveDriverLocation:
+    action: receive
+    channel:
+      $ref: '#/channels/connection'
+    summary: Driver app reports its position
+    messages:
+    - $ref: '#/channels/connection/messages/driverLocation'
+  receiveDriverLocationBatch:
+    action: receive
+    channel:
+      $ref: '#/channels/connection'
+    summary: Driver app sends queued positions
+    messages:
+    - $ref: '#/channels/connection/messages/driverLocationBatch'
+  receiveSos:
+    action: receive
+    channel:
+      $ref: '#/channels/connection'
+    summary: Rider or driver app raises SOS
+    messages:
+    - $ref: '#/channels/connection/messages/sosRaise'
+  receiveTripJoin:
+    action: receive
+    channel:
+      $ref: '#/channels/connection'
+    summary: Share page joins a trip's updates
+    messages:
+    - $ref: '#/channels/connection/messages/tripJoin'
+  sendRideOffer:
+    action: send
+    channel:
+      $ref: '#/channels/driver'
+    summary: Offer a ride to a driver
+    messages:
+    - $ref: '#/channels/driver/messages/rideOffer'
+  sendRideOfferWithdrawn:
+    action: send
+    channel:
+      $ref: '#/channels/driver'
+    summary: Withdraw a ride offer
+    messages:
+    - $ref: '#/channels/driver/messages/rideOfferWithdrawn'
+  sendTripStatus:
+    action: send
+    channel:
+      $ref: '#/channels/trip'
+    summary: Announce a trip stage change
+    messages:
+    - $ref: '#/channels/trip/messages/tripStatus'
+  sendTripDriverLocation:
+    action: send
+    channel:
+      $ref: '#/channels/trip'
+    summary: Forward the driver's position
+    messages:
+    - $ref: '#/channels/trip/messages/tripDriverLocation'
+  sendTripMessage:
+    action: send
+    channel:
+      $ref: '#/channels/trip'
+    summary: Deliver a chat message
+    messages:
+    - $ref: '#/channels/trip/messages/tripMessage'
+  sendTripFareUpdated:
+    action: send
+    channel:
+      $ref: '#/channels/trip'
+    summary: Announce a changed fare
+    messages:
+    - $ref: '#/channels/trip/messages/tripFareUpdated'
+  sendAdminDriverPositions:
+    action: send
+    channel:
+      $ref: '#/channels/admin'
+    summary: Refresh the live map
+    messages:
+    - $ref: '#/channels/admin/messages/adminDriverPositions'
+  sendAdminTripUpdated:
+    action: send
+    channel:
+      $ref: '#/channels/admin'
+    summary: Announce a trip change to staff
+    messages:
+    - $ref: '#/channels/admin/messages/adminTripUpdated'
+  sendSosAlert:
+    action: send
+    channel:
+      $ref: '#/channels/admin'
+    summary: Raise an SOS alert to staff
+    messages:
+    - $ref: '#/channels/admin/messages/sosAlert'
+  sendSosLocation:
+    action: send
+    channel:
+      $ref: '#/channels/admin'
+    summary: Forward the SOS position
+    messages:
+    - $ref: '#/channels/admin/messages/sosLocation'
+  sendSosResolved:
+    action: send
+    channel:
+      $ref: '#/channels/admin'
+    summary: Announce an SOS status change
+    messages:
+    - $ref: '#/channels/admin/messages/sosResolved'
+components:
+  securitySchemes:
+    accessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: The same access token as the REST API, sent as auth.token in the Socket.IO handshake
+  messages:
+    driverLocation:
+      name: driver:location
+      title: Driver location
+      summary: Sent by the driver app every 3 to 5 seconds while online. Acknowledged with Ack.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/DriverLocation'
+      examples:
+      - name: example
+        payload:
+          point:
+            lat: -22.5609
+            lng: 17.0832
+            heading: 90
+            speedMps: 11.2
+            accuracyM: 6
+            recordedAt: '2027-02-01T07:15:04Z'
+    driverLocationBatch:
+      name: driver:location_batch
+      title: Queued driver locations
+      summary: Points the phone queued while offline, sent after reconnecting.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/DriverLocationBatch'
+    sosRaise:
+      name: sos:raise
+      title: Raise SOS
+      summary: Sent by the rider or driver app alongside the HTTPS /sos call.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/SosRaise'
+    tripJoin:
+      name: trip:join
+      title: Join a trip's updates
+      summary: Used by the trip-share page; apps are joined automatically.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/TripJoin'
+    rideOffer:
+      name: ride:offer
+      title: Ride offer
+      summary: A ride offered to this driver. Accept or decline over HTTPS within 15 seconds.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/RideOffer'
+      examples:
+      - name: example
+        payload:
+          offerId: 7f1c2e8a-1b3d-4c5e-9f00-112233445566
+          tripId: 0b9d6f3e-7a21-4c8b-a1d2-aabbccddeeff
+          pickupArea: Klein Windhoek
+          dropoffArea: Windhoek CBD
+          pickupDistanceM: 1800
+          pickupEtaS: 240
+          fare:
+            amountCents: 6500
+            currency: NAD
+          paymentMethod: cash
+          bookingType: instant
+          expiresAt: '2027-02-01T07:15:19Z'
+    rideOfferWithdrawn:
+      name: ride:offer_withdrawn
+      title: Ride offer withdrawn
+      summary: The offer expired, was taken or the rider cancelled.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/RideOfferWithdrawn'
+    tripStatus:
+      name: trip:status
+      title: Trip status changed
+      summary: Sent to everyone on the trip whenever its stage changes.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/TripStatus'
+    tripDriverLocation:
+      name: trip:driver_location
+      title: Driver position on a trip
+      summary: Forwarded to the rider and share page with each driver update.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/TripDriverLocation'
+    tripMessage:
+      name: trip:message
+      title: New trip message
+      summary: A chat message between rider and driver (after launch).
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/TripMessage'
+    tripFareUpdated:
+      name: trip:fare_updated
+      title: Fare changed
+      summary: Sent when the rider changes the destination.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/TripFareUpdated'
+    adminDriverPositions:
+      name: admin:driver_positions
+      title: Driver positions
+      summary: Snapshot of online drivers for the live map.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/AdminDriverPositions'
+    adminTripUpdated:
+      name: admin:trip_updated
+      title: Trip updated
+      summary: Any trip stage change, for the live map and trip lists.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/AdminTripUpdated'
+    sosAlert:
+      name: sos:alert
+      title: SOS alert
+      summary: Raised to all staff on the admin dashboard, with a sound.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/SosAlert'
+    sosLocation:
+      name: sos:location
+      title: SOS location update
+      summary: Live position of the person who raised SOS until resolved.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/SosLocation'
+    sosResolved:
+      name: sos:resolved
+      title: SOS acknowledged or resolved
+      summary: Lets every staff screen update the alert.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/SosResolved'
+  schemas:
+    LatLng:
+      type: object
+      properties:
+        lat:
+          type: number
+        lng:
+          type: number
+      required:
+      - lat
+      - lng
+    Money:
+      type: object
+      properties:
+        amountCents:
+          type: integer
+          minimum: 0
+        currency:
+          type: string
+          enum:
+          - NAD
+      required:
+      - amountCents
+      - currency
+    LocationPoint:
+      type: object
+      properties:
+        lat:
+          type: number
+        lng:
+          type: number
+        heading:
+          type: integer
+          minimum: 0
+          maximum: 359
+        speedMps:
+          type: number
+        accuracyM:
+          type: number
+        recordedAt: &id002
+          type: string
+          format: date-time
+      required:
+      - lat
+      - lng
+      - recordedAt
+    DriverLocation:
+      type: object
+      properties:
+        tripId:
+          type: string
+          format: uuid
+          description: Set while on a trip
+        point:
+          $ref: '#/components/schemas/LocationPoint'
+      required:
+      - point
+    DriverLocationBatch:
+      type: object
+      properties:
+        tripId: &id001
+          type: string
+          format: uuid
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/LocationPoint'
+          maxItems: 500
+      required:
+      - points
+      description: Points queued on the phone while the connection was down
+    SosRaise:
+      type: object
+      properties:
+        idempotencyKey:
+          type: string
+          description: Same key as the HTTPS /sos call, so only one alert is created
+        tripId: *id001
+        location:
+          $ref: '#/components/schemas/LatLng'
+        raisedFrom:
+          type: string
+          enum:
+          - rider
+          - driver
+      required:
+      - idempotencyKey
+      - location
+      - raisedFrom
+    TripJoin:
+      type: object
+      properties:
+        tripId: *id001
+        shareToken:
+          type: string
+          description: Used by the trip-share page instead of a login
+      description: Riders and drivers join their active trips automatically; the share page joins with a token
+    Ack:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        error:
+          type: string
+          description: Error code when ok is false
+      required:
+      - ok
+    RideOffer:
+      type: object
+      properties:
+        offerId: *id001
+        tripId: *id001
+        pickupArea:
+          type: string
+        dropoffArea:
+          type: string
+        pickup:
+          $ref: '#/components/schemas/LatLng'
+        pickupDistanceM:
+          type: integer
+        pickupEtaS:
+          type: integer
+        fare:
+          $ref: '#/components/schemas/Money'
+        paymentMethod:
+          type: string
+          enum:
+          - cash
+          - card
+          - contract
+        bookingType:
+          type: string
+          enum:
+          - instant
+          - scheduled
+        scheduledFor: *id002
+        expiresAt:
+          type: string
+          format: date-time
+          description: 15 seconds after the offer is made
+      required:
+      - offerId
+      - tripId
+      - pickupArea
+      - dropoffArea
+      - fare
+      - paymentMethod
+      - expiresAt
+    RideOfferWithdrawn:
+      type: object
+      properties:
+        offerId: *id001
+        reason:
+          type: string
+          enum:
+          - expired
+          - rider_cancelled
+          - taken
+          - reassigned
+      required:
+      - offerId
+      - reason
+    DriverPublic:
+      type: object
+      properties:
+        driverId: *id001
+        firstName:
+          type: string
+        photoUrl:
+          type: string
+          format: uri
+        rating:
+          type: number
+        permitVerified:
+          type: boolean
+        vehicle:
+          type: object
+          properties:
+            make:
+              type: string
+            model:
+              type: string
+            colour:
+              type: string
+            plate:
+              type: string
+          required:
+          - make
+          - model
+          - colour
+          - plate
+      required:
+      - driverId
+      - firstName
+      - vehicle
+    TripStatus:
+      type: object
+      properties:
+        tripId: *id001
+        status:
+          type: string
+          enum: &id003
+          - scheduled
+          - requested
+          - offered
+          - accepted
+          - arriving
+          - arrived
+          - in_progress
+          - completed
+          - cancelled
+          - no_driver_found
+        previousStatus:
+          type: string
+          enum: *id003
+        at: *id002
+        driver:
+          $ref: '#/components/schemas/DriverPublic'
+          description: Included from accepted onwards
+        etaS:
+          type: integer
+        fare:
+          $ref: '#/components/schemas/Money'
+        cancelledBy:
+          type: string
+          enum:
+          - rider
+          - driver
+          - staff
+          - system
+      required:
+      - tripId
+      - status
+      - at
+    TripDriverLocation:
+      type: object
+      properties:
+        tripId: *id001
+        location:
+          $ref: '#/components/schemas/LatLng'
+        heading:
+          type: integer
+        etaS:
+          type: integer
+          description: Seconds to pickup before the trip starts, to drop-off after
+        at: *id002
+      required:
+      - tripId
+      - location
+      - at
+    TripMessage:
+      type: object
+      properties:
+        tripId: *id001
+        messageId: *id001
+        from:
+          type: string
+          enum:
+          - rider
+          - driver
+        body:
+          type: string
+          maxLength: 500
+        sentAt: *id002
+      required:
+      - tripId
+      - messageId
+      - from
+      - body
+      - sentAt
+    TripFareUpdated:
+      type: object
+      properties:
+        tripId: *id001
+        fare:
+          $ref: '#/components/schemas/Money'
+        reason:
+          type: string
+          enum:
+          - destination_changed
+      required:
+      - tripId
+      - fare
+      - reason
+    AdminDriverPositions:
+      type: object
+      properties:
+        at: *id002
+        drivers:
+          type: array
+          items:
+            type: object
+            properties:
+              driverId: *id001
+              location:
+                $ref: '#/components/schemas/LatLng'
+              state:
+                type: string
+                enum:
+                - free
+                - offered
+                - on_trip
+            required:
+            - driverId
+            - location
+            - state
+      required:
+      - at
+      - drivers
+      description: Sent every 5 seconds to the admin live map
+    AdminTripUpdated:
+      type: object
+      properties:
+        tripId: *id001
+        status:
+          type: string
+          enum: *id003
+        driverId: *id001
+        riderId: *id001
+        at: *id002
+      required:
+      - tripId
+      - status
+      - at
+    SosAlert:
+      type: object
+      properties:
+        alertId: *id001
+        tripId: *id001
+        raisedBy:
+          type: string
+          enum:
+          - rider
+          - driver
+        raisedById: *id001
+        name:
+          type: string
+        phone:
+          type: string
+        location:
+          $ref: '#/components/schemas/LatLng'
+        at: *id002
+      required:
+      - alertId
+      - raisedBy
+      - location
+      - at
+    SosLocation:
+      type: object
+      properties:
+        alertId: *id001
+        location:
+          $ref: '#/components/schemas/LatLng'
+        at: *id002
+      required:
+      - alertId
+      - location
+      - at
+    SosResolved:
+      type: object
+      properties:
+        alertId: *id001
+        status:
+          type: string
+          enum:
+          - acknowledged
+          - resolved
+        at: *id002
+      required:
+      - alertId
+      - status
+      - at

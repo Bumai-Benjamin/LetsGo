@@ -1,0 +1,6147 @@
+openapi: 3.1.0
+info:
+  title: LetsGo API
+  version: 0.2.0
+  description: 'REST API for the LetsGo rider app, driver app, admin dashboard and trip-share page.
+
+
+    - JSON field names are camelCase; the database uses snake_case.
+
+    - Money is in whole cents of Namibian dollars (amountCents).
+
+    - Locations are {lat, lng}; zones and routes use GeoJSON.
+
+    - Every request that changes something should send an Idempotency-Key; it is required where listed.
+
+    - Live updates (driver location, ride offers, trip status, SOS) use Socket.IO and are described in letsgo-asyncapi.yaml.
+
+    - Schedules, payment methods, contract accounts, invoices, payouts, trip sharing, trip chat and reports are marked Later
+    in the SRS: they are kept in this contract but are built in the first update after launch.
+
+    - Domain names are placeholders until decided (SDD open question).'
+servers:
+- url: https://api.letsgo.example/v1
+  description: Production (placeholder domain)
+- url: https://staging-api.letsgo.example/v1
+  description: Staging (placeholder domain)
+- url: http://localhost:3000/v1
+  description: Local development
+security:
+- userAuth: []
+tags:
+- name: Auth
+- name: Account
+- name: Places
+- name: Rider trips
+- name: Trip chat
+- name: Schedules
+- name: Payment methods
+- name: Safety
+- name: Support
+- name: Public
+- name: Driver onboarding
+- name: Driver trips
+- name: Driver earnings
+- name: Admin auth
+- name: Admin operations
+- name: Admin drivers
+- name: Admin riders
+- name: Admin pricing
+- name: Admin accounts
+- name: Admin finance
+- name: Admin support
+- name: Admin reports
+- name: Admin map data
+- name: Admin settings
+- name: Webhooks
+- name: Health
+paths:
+  /auth/otp/request:
+    post:
+      operationId: requestOtp
+      summary: Send a one-time SMS code
+      tags:
+      - Auth
+      description: Codes have 6 digits, expire after 5 minutes and allow 3 attempts. Rate-limited per phone number and per
+        network address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone:
+                  type: string
+                  example: '+264811234567'
+                app:
+                  type: string
+                  enum:
+                  - rider
+                  - driver
+              required:
+              - phone
+              - app
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  expiresInS:
+                    type: integer
+                    example: 300
+                  resendInS:
+                    type: integer
+                    example: 60
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security: []
+  /auth/otp/verify:
+    post:
+      operationId: verifyOtp
+      summary: Log in with the SMS code
+      tags:
+      - Auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone:
+                  type: string
+                code:
+                  type: string
+                  pattern: ^[0-9]{6}$
+                app:
+                  type: string
+                  enum:
+                  - rider
+                  - driver
+                device:
+                  $ref: '#/components/schemas/DeviceInput'
+              required:
+              - phone
+              - code
+              - app
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tokens:
+                    $ref: '#/components/schemas/TokenPair'
+                  user:
+                    $ref: '#/components/schemas/User'
+                  isNewUser:
+                    type: boolean
+                required:
+                - tokens
+                - user
+                - isNewUser
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422': &id002
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security: []
+  /auth/refresh:
+    post:
+      operationId: refreshTokens
+      summary: Swap a refresh token for new tokens
+      tags:
+      - Auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken:
+                  type: string
+              required:
+              - refreshToken
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security: []
+  /auth/logout:
+    post:
+      operationId: logout
+      summary: Revoke the current refresh token
+      tags:
+      - Auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refreshToken:
+                  type: string
+              required:
+              - refreshToken
+      responses:
+        '204':
+          description: Done
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /me:
+    get:
+      operationId: getMe
+      summary: Get the logged-in user
+      tags:
+      - Account
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    patch:
+      operationId: updateMe
+      summary: Update name or email
+      tags:
+      - Account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                firstName:
+                  type: string
+                lastName:
+                  type: string
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    delete:
+      operationId: deleteMe
+      summary: Delete the account
+      tags:
+      - Account
+      description: Personal data is cleared within 30 days (NFR-13). Trip and payment records are kept as financial records.
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deletionScheduledFor: &id005
+                    type: string
+                    format: date-time
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /me/devices:
+    put:
+      operationId: registerDevice
+      summary: Register or refresh this phone's push token
+      tags:
+      - Account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceInput'
+      responses:
+        '204':
+          description: Done
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /me/photo/upload-url:
+    post:
+      operationId: getProfilePhotoUploadUrl
+      summary: Get a link to upload a profile photo
+      tags:
+      - Account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                contentType:
+                  type: string
+                  enum:
+                  - image/jpeg
+                  - image/png
+              required:
+              - contentType
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadUrl'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /places/search:
+    get:
+      operationId: searchPlaces
+      summary: Search places as the rider types
+      tags:
+      - Places
+      description: Combines saved places, LetsGo landmarks and map search results; popular landmarks first (FR-P-09).
+      parameters:
+      - name: q
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 2
+      - name: lat
+        in: query
+        required: false
+        schema:
+          type: number
+      - name: lng
+        in: query
+        required: false
+        schema:
+          type: number
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 20
+          default: 8
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PlaceResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /places/reverse:
+    get:
+      operationId: reverseGeocode
+      summary: Turn a dropped pin into a place name
+      tags:
+      - Places
+      parameters:
+      - name: lat
+        in: query
+        required: true
+        schema:
+          type: number
+      - name: lng
+        in: query
+        required: true
+        schema:
+          type: number
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlaceResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /rider/saved-places:
+    get:
+      operationId: listSavedPlaces
+      summary: List saved places
+      tags:
+      - Places
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SavedPlace'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    post:
+      operationId: createSavedPlace
+      summary: Save a place
+      tags:
+      - Places
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SavedPlaceInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedPlace'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /rider/saved-places/{placeId}:
+    patch:
+      operationId: updateSavedPlace
+      summary: Edit a saved place
+      tags:
+      - Places
+      parameters:
+      - name: placeId
+        in: path
+        required: true
+        schema: &id001
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SavedPlaceInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedPlace'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    delete:
+      operationId: deleteSavedPlace
+      summary: Remove a saved place
+      tags:
+      - Places
+      parameters:
+      - name: placeId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '204':
+          description: Done
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /quotes:
+    post:
+      operationId: createQuote
+      summary: Price a trip for every ride type
+      tags:
+      - Rider trips
+      description: Fares come from the route and the ride type's rates. A quote is valid for 5 minutes and locks the fare
+        used by createTrip (FR-P-05, FR-P-06).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QuoteRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Quote'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /trips:
+    post:
+      operationId: createTrip
+      summary: Book an instant or scheduled ride
+      tags:
+      - Rider trips
+      description: Instant rides start matching at once. Scheduled rides (after launch) can be for any future date and time;
+        matching starts 60 minutes before pickup, or at once if pickup is sooner.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTripRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409': &id003
+          $ref: '#/components/responses/Conflict'
+        '422': *id002
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    get:
+      operationId: listMyTrips
+      summary: List the rider's trips
+      tags:
+      - Rider trips
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - upcoming
+          - active
+          - past
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /trips/{tripId}:
+    get:
+      operationId: getTrip
+      summary: Get one trip
+      tags:
+      - Rider trips
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /trips/{tripId}/cancel:
+    post:
+      operationId: cancelTrip
+      summary: Cancel a trip
+      tags:
+      - Rider trips
+      description: Free of charge, allowed up to the arrived stage (FR-R-09).
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': *id003
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /trips/{tripId}/rating:
+    post:
+      operationId: rateDriver
+      summary: Rate the driver
+      tags:
+      - Rider trips
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Rating'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rating'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': *id003
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /trips/{tripId}/share:
+    post:
+      operationId: shareTrip
+      summary: Create a live trip link for family
+      tags:
+      - Rider trips
+      description: The link stops working when the trip ends (FR-R-15).
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareLink'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /trips/{tripId}/receipt:
+    get:
+      operationId: getReceipt
+      summary: Get the receipt
+      tags:
+      - Rider trips
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /trips/{tripId}/messages:
+    get:
+      operationId: listTripMessages
+      summary: Messages between rider and driver
+      tags:
+      - Trip chat
+      description: Available to the rider and the assigned driver while the trip is active.
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TripMessage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    post:
+      operationId: sendTripMessage
+      summary: Send a message to the other party
+      tags:
+      - Trip chat
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripMessage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /trips/{tripId}/call:
+    post:
+      operationId: startTripCall
+      summary: Get a number to call the other party
+      tags:
+      - Trip chat
+      description: Returns a masked number when the telephony provider supports it, otherwise the other party's number.
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  dialNumber:
+                    type: string
+                  masked:
+                    type: boolean
+                required:
+                - dialNumber
+                - masked
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /schedules:
+    get:
+      operationId: listSchedules
+      summary: List recurring rides
+      tags:
+      - Schedules
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Schedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    post:
+      operationId: createSchedule
+      summary: Set up a recurring ride
+      tags:
+      - Schedules
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422': *id002
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /schedules/{scheduleId}:
+    get:
+      operationId: getSchedule
+      summary: Get a recurring ride
+      tags:
+      - Schedules
+      parameters:
+      - name: scheduleId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    patch:
+      operationId: updateSchedule
+      summary: Change or pause a recurring ride
+      tags:
+      - Schedules
+      parameters:
+      - name: scheduleId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    delete:
+      operationId: deleteSchedule
+      summary: Stop a recurring ride
+      tags:
+      - Schedules
+      parameters:
+      - name: scheduleId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '204':
+          description: Done
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /payment-methods/setup:
+    post:
+      operationId: startCardSetup
+      summary: Start adding a card through the provider
+      tags:
+      - Payment methods
+      description: Card details go straight to the payment provider. LetsGo receives only a token, through the payments webhook.
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardSetup'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /payment-methods:
+    get:
+      operationId: listPaymentMethods
+      summary: List saved cards
+      tags:
+      - Payment methods
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PaymentMethod'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /payment-methods/{paymentMethodId}:
+    delete:
+      operationId: deletePaymentMethod
+      summary: Remove a saved card
+      tags:
+      - Payment methods
+      parameters:
+      - name: paymentMethodId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '204':
+          description: Done
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /payment-methods/{paymentMethodId}/default:
+    post:
+      operationId: setDefaultPaymentMethod
+      summary: Make a card the default
+      tags:
+      - Payment methods
+      parameters:
+      - name: paymentMethodId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '204':
+          description: Done
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /sos:
+    post:
+      operationId: raiseSos
+      summary: Raise an SOS alert
+      tags:
+      - Safety
+      description: Also sent over the live connection; whichever arrives first creates the alert, the other is matched by
+        the Idempotency-Key.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SosRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SosAlert'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /support/tickets:
+    post:
+      operationId: createTicket
+      summary: Report a problem or lost item
+      tags:
+      - Support
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupportTicketInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportTicket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    get:
+      operationId: listMyTickets
+      summary: List my support tickets
+      tags:
+      - Support
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SupportTicket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /support/tickets/{ticketId}:
+    get:
+      operationId: getMyTicket
+      summary: Get a support ticket with its messages
+      tags:
+      - Support
+      parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportTicket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /support/tickets/{ticketId}/messages:
+    post:
+      operationId: replyToTicket
+      summary: Reply on a support ticket
+      tags:
+      - Support
+      parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportMessage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /public/shared-trips/{token}:
+    get:
+      operationId: getSharedTrip
+      summary: Live view for a shared trip link
+      tags:
+      - Public
+      description: Used by the trip-share web page. Shows no rider details and stops working when the trip ends.
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SharedTripView'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security: []
+  /driver/registration:
+    post:
+      operationId: registerDriver
+      summary: Start a driver application
+      tags:
+      - Driver onboarding
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DriverRegistration'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Driver'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409': *id003
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/me:
+    get:
+      operationId: getDriverMe
+      summary: Get approval, document and subscription status
+      tags:
+      - Driver onboarding
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Driver'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/documents/upload-url:
+    post:
+      operationId: getDocumentUploadUrl
+      summary: Get a link to upload a document photo
+      tags:
+      - Driver onboarding
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UploadUrlRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadUrl'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/documents:
+    post:
+      operationId: submitDocument
+      summary: Submit an uploaded document for review
+      tags:
+      - Driver onboarding
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DriverDocumentInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriverDocument'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    get:
+      operationId: listMyDocuments
+      summary: List my documents and their review status
+      tags:
+      - Driver onboarding
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DriverDocument'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/vehicles:
+    get:
+      operationId: listMyVehicles
+      summary: List my vehicles
+      tags:
+      - Driver onboarding
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Vehicle'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    post:
+      operationId: addVehicle
+      summary: Add a vehicle
+      tags:
+      - Driver onboarding
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VehicleInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vehicle'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409': *id003
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/vehicles/{vehicleId}:
+    patch:
+      operationId: updateVehicle
+      summary: Edit a vehicle
+      tags:
+      - Driver onboarding
+      parameters:
+      - name: vehicleId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VehicleInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vehicle'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/vehicles/{vehicleId}/current:
+    post:
+      operationId: setCurrentVehicle
+      summary: Choose the vehicle I'm driving
+      tags:
+      - Driver onboarding
+      parameters:
+      - name: vehicleId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '204':
+          description: Done
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/online:
+    post:
+      operationId: goOnline
+      summary: Go online
+      tags:
+      - Driver trips
+      description: Refused with 403 and blockedReasons when the driver is not approved, a document has expired or the subscription
+        is overdue.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoOnlineRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Driver'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/offline:
+    post:
+      operationId: goOffline
+      summary: Go offline
+      tags:
+      - Driver trips
+      responses:
+        '204':
+          description: Done
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/locations:
+    post:
+      operationId: postLocations
+      summary: Send location points over HTTPS
+      tags:
+      - Driver trips
+      description: Fallback when the live connection is down. Normally locations go over Socket.IO (driver:location).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocationBatch'
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/offers/current:
+    get:
+      operationId: getCurrentOffer
+      summary: Get the open ride offer, if any
+      tags:
+      - Driver trips
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Offer'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '204':
+          description: No open offer
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/offers/{offerId}/accept:
+    post:
+      operationId: acceptOffer
+      summary: Accept a ride offer
+      tags:
+      - Driver trips
+      description: Only the first accept counts. Returns 409 if the offer expired or was withdrawn.
+      parameters:
+      - name: offerId
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': *id003
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/offers/{offerId}/decline:
+    post:
+      operationId: declineOffer
+      summary: Decline a ride offer
+      tags:
+      - Driver trips
+      parameters:
+      - name: offerId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '204':
+          description: Done
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/trips:
+    get:
+      operationId: listDriverTrips
+      summary: List my trips
+      tags:
+      - Driver trips
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - scheduled
+          - active
+          - past
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/trips/{tripId}:
+    get:
+      operationId: getDriverTrip
+      summary: Get one of my trips
+      tags:
+      - Driver trips
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/trips/{tripId}/arrived:
+    post:
+      operationId: markArrived
+      summary: Mark arrived at pickup
+      tags:
+      - Driver trips
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': *id003
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/trips/{tripId}/start:
+    post:
+      operationId: startTrip
+      summary: Start the trip
+      tags:
+      - Driver trips
+      description: Allowed from the arrived stage, once the rider is in the car (FR-D-11).
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': *id003
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/trips/{tripId}/end:
+    post:
+      operationId: endTrip
+      summary: End the trip
+      tags:
+      - Driver trips
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EndTripRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': *id003
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/trips/{tripId}/cash-received:
+    post:
+      operationId: confirmCash
+      summary: Confirm cash received
+      tags:
+      - Driver trips
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CashReceived'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': *id003
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/trips/{tripId}/cancel:
+    post:
+      operationId: driverCancelTrip
+      summary: Cancel a trip as the driver
+      tags:
+      - Driver trips
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': *id003
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/trips/{tripId}/rating:
+    post:
+      operationId: rateRider
+      summary: Rate the rider
+      tags:
+      - Driver trips
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Rating'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rating'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': *id003
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/earnings:
+    get:
+      operationId: getEarnings
+      summary: Earnings for a day or week
+      tags:
+      - Driver earnings
+      parameters:
+      - name: period
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - day
+          - week
+      - name: date
+        in: query
+        required: false
+        schema: &id004
+          type: string
+          format: date
+        description: Any date inside the period; defaults to today
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Earnings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/subscription:
+    get:
+      operationId: getMySubscription
+      summary: This week's subscription and history
+      tags:
+      - Driver earnings
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  current:
+                    $ref: '#/components/schemas/Subscription'
+                  history:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Subscription'
+                required:
+                - history
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /driver/payouts:
+    get:
+      operationId: listMyPayouts
+      summary: List my weekly payouts
+      tags:
+      - Driver earnings
+      parameters:
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Payout'
+                  nextCursor:
+                    type: string
+                required:
+                - items
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /webhooks/payments:
+    post:
+      operationId: paymentsWebhook
+      summary: Payment provider notifications
+      tags:
+      - Webhooks
+      description: Card saved, payment succeeded or failed, refund settled. The provider's signature is checked before anything
+        is processed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: OK
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - providerSignature: []
+  /health:
+    get:
+      operationId: health
+      summary: Service health
+      tags:
+      - Health
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - ok
+                    - degraded
+                  routing:
+                    type: string
+                  search:
+                    type: string
+                  database:
+                    type: string
+                  redis:
+                    type: string
+                required:
+                - status
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security: []
+  /admin/auth/login:
+    post:
+      operationId: staffLogin
+      summary: 'Staff login, step 1: email and password'
+      tags:
+      - Admin auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+              required:
+              - email
+              - password
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  challengeToken:
+                    type: string
+                required:
+                - challengeToken
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security: []
+  /admin/auth/2fa:
+    post:
+      operationId: staffTwoFactor
+      summary: 'Staff login, step 2: authenticator code'
+      tags:
+      - Admin auth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                challengeToken:
+                  type: string
+                code:
+                  type: string
+                  pattern: ^[0-9]{6}$
+              required:
+              - challengeToken
+              - code
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tokens:
+                    $ref: '#/components/schemas/TokenPair'
+                  staff:
+                    $ref: '#/components/schemas/StaffUser'
+                required:
+                - tokens
+                - staff
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security: []
+  /admin/live:
+    get:
+      operationId: getLiveSnapshot
+      summary: Online drivers, active trips and open SOS alerts
+      tags:
+      - Admin operations
+      description: Starting state for the live map; changes then arrive over the admin channel.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LiveSnapshot'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/drivers:
+    get:
+      operationId: adminListDrivers
+      summary: List drivers
+      tags:
+      - Admin drivers
+      parameters:
+      - name: approvalStatus
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - pending
+          - approved
+          - rejected
+          - suspended
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriverPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/drivers/{driverId}:
+    get:
+      operationId: adminGetDriver
+      summary: Get a driver with documents and vehicles
+      tags:
+      - Admin drivers
+      parameters:
+      - name: driverId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  driver:
+                    $ref: '#/components/schemas/Driver'
+                  documents:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DriverDocument'
+                  vehicles:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Vehicle'
+                required:
+                - driver
+                - documents
+                - vehicles
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/drivers/{driverId}/approve:
+    post:
+      operationId: adminDriverApprove
+      summary: Approve a driver
+      tags:
+      - Admin drivers
+      parameters:
+      - name: driverId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Driver'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/drivers/{driverId}/reject:
+    post:
+      operationId: adminDriverReject
+      summary: Reject a driver
+      tags:
+      - Admin drivers
+      parameters:
+      - name: driverId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+              required:
+              - reason
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Driver'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/drivers/{driverId}/suspend:
+    post:
+      operationId: adminDriverSuspend
+      summary: Suspend a driver
+      tags:
+      - Admin drivers
+      parameters:
+      - name: driverId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+              required:
+              - reason
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Driver'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/drivers/{driverId}/reactivate:
+    post:
+      operationId: adminDriverReactivate
+      summary: Reactivate a driver
+      tags:
+      - Admin drivers
+      parameters:
+      - name: driverId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Driver'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/documents/{documentId}/review:
+    post:
+      operationId: adminReviewDocument
+      summary: Approve or reject a document
+      tags:
+      - Admin drivers
+      parameters:
+      - name: documentId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewDecision'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DriverDocument'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/documents/{documentId}/view-url:
+    get:
+      operationId: adminDocumentViewUrl
+      summary: Get a 5-minute link to view a document
+      tags:
+      - Admin drivers
+      parameters:
+      - name: documentId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignedUrl'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/documents/expiring:
+    get:
+      operationId: adminExpiringDocuments
+      summary: Documents expiring soon
+      tags:
+      - Admin drivers
+      parameters:
+      - name: withinDays
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 30
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DriverDocument'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/riders:
+    get:
+      operationId: adminListRiders
+      summary: List riders
+      tags:
+      - Admin riders
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+                  nextCursor:
+                    type: string
+                required:
+                - items
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/riders/{riderId}:
+    get:
+      operationId: adminGetRider
+      summary: Get a rider
+      tags:
+      - Admin riders
+      parameters:
+      - name: riderId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/riders/{riderId}/suspend:
+    post:
+      operationId: adminSuspendRider
+      summary: Suspend a rider
+      tags:
+      - Admin riders
+      parameters:
+      - name: riderId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+              required:
+              - reason
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/riders/{riderId}/reactivate:
+    post:
+      operationId: adminReactivateRider
+      summary: Reactivate a rider
+      tags:
+      - Admin riders
+      parameters:
+      - name: riderId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/vehicles:
+    get:
+      operationId: adminListVehicles
+      summary: List vehicles
+      tags:
+      - Admin drivers
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - pending
+          - approved
+          - inactive
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Vehicle'
+                  nextCursor:
+                    type: string
+                required:
+                - items
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/vehicles/{vehicleId}:
+    patch:
+      operationId: adminUpdateVehicle
+      summary: Approve or deactivate a vehicle
+      tags:
+      - Admin drivers
+      parameters:
+      - name: vehicleId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - approved
+                  - inactive
+              required:
+              - status
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vehicle'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/trips:
+    get:
+      operationId: adminListTrips
+      summary: Search trips
+      tags:
+      - Admin operations
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: &id007
+          - scheduled
+          - requested
+          - offered
+          - accepted
+          - arriving
+          - arrived
+          - in_progress
+          - completed
+          - cancelled
+          - no_driver_found
+      - name: driverId
+        in: query
+        required: false
+        schema: *id001
+      - name: riderId
+        in: query
+        required: false
+        schema: *id001
+      - $ref: '#/components/parameters/From'
+      - $ref: '#/components/parameters/To'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/trips/{tripId}:
+    get:
+      operationId: adminGetTrip
+      summary: Get a trip with its history and offers
+      tags:
+      - Admin operations
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  trip:
+                    $ref: '#/components/schemas/Trip'
+                  events:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TripEvent'
+                required:
+                - trip
+                - events
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/trips/{tripId}/assign:
+    post:
+      operationId: adminAssignTrip
+      summary: Assign a scheduled trip to a driver
+      tags:
+      - Admin operations
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                driverId: *id001
+              required:
+              - driverId
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': *id003
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/trips/{tripId}/cancel:
+    post:
+      operationId: adminCancelTrip
+      summary: Cancel a trip as staff
+      tags:
+      - Admin operations
+      parameters:
+      - name: tripId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelRequest'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Trip'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409': *id003
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/sos-alerts:
+    get:
+      operationId: adminListSos
+      summary: List SOS alerts
+      tags:
+      - Admin operations
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - open
+          - acknowledged
+          - resolved
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SosAlert'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/sos-alerts/{alertId}/acknowledge:
+    post:
+      operationId: adminAckSos
+      summary: Acknowledge an SOS alert
+      tags:
+      - Admin operations
+      parameters:
+      - name: alertId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SosAlert'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/sos-alerts/{alertId}/resolve:
+    post:
+      operationId: adminResolveSos
+      summary: Resolve an SOS alert
+      tags:
+      - Admin operations
+      parameters:
+      - name: alertId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notes:
+                  type: string
+              required:
+              - notes
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SosAlert'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/ride-types:
+    get:
+      operationId: adminListRideTypes
+      summary: List ride types and fares
+      tags:
+      - Admin pricing
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RideType'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+    post:
+      operationId: adminCreateRideType
+      summary: Add a ride type
+      tags:
+      - Admin pricing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RideType'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RideType'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/ride-types/{rideTypeId}:
+    patch:
+      operationId: adminUpdateRideType
+      summary: Change fares for a ride type
+      tags:
+      - Admin pricing
+      description: Booked trips keep the fare they were quoted.
+      parameters:
+      - name: rideTypeId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RideType'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RideType'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/zones:
+    get:
+      operationId: adminListZones
+      summary: List service zones
+      tags:
+      - Admin pricing
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Zone'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+    post:
+      operationId: adminCreateZone
+      summary: Draw a service zone
+      tags:
+      - Admin pricing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ZoneInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Zone'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/zones/{zoneId}:
+    patch:
+      operationId: adminUpdateZone
+      summary: Edit a service zone
+      tags:
+      - Admin pricing
+      parameters:
+      - name: zoneId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ZoneInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Zone'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+    delete:
+      operationId: adminDeleteZone
+      summary: Delete a service zone
+      tags:
+      - Admin pricing
+      parameters:
+      - name: zoneId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '204':
+          description: Done
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/contract-accounts:
+    get:
+      operationId: adminListAccounts
+      summary: List contract accounts
+      tags:
+      - Admin accounts
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ContractAccount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+    post:
+      operationId: adminCreateAccount
+      summary: Create a contract account
+      tags:
+      - Admin accounts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContractAccountInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContractAccount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/contract-accounts/{accountId}:
+    get:
+      operationId: adminGetAccount
+      summary: Get a contract account with its riders
+      tags:
+      - Admin accounts
+      parameters:
+      - name: accountId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  account:
+                    $ref: '#/components/schemas/ContractAccount'
+                  riders:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+                required:
+                - account
+                - riders
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+    patch:
+      operationId: adminUpdateAccount
+      summary: Edit a contract account
+      tags:
+      - Admin accounts
+      parameters:
+      - name: accountId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContractAccountInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ContractAccount'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/contract-accounts/{accountId}/riders:
+    post:
+      operationId: adminAddAccountRider
+      summary: Add a rider to a contract account
+      tags:
+      - Admin accounts
+      parameters:
+      - name: accountId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContractRiderInput'
+      responses:
+        '204':
+          description: Done
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/contract-accounts/{accountId}/riders/{riderId}:
+    delete:
+      operationId: adminRemoveAccountRider
+      summary: Remove a rider from a contract account
+      tags:
+      - Admin accounts
+      parameters:
+      - name: accountId
+        in: path
+        required: true
+        schema: *id001
+      - name: riderId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '204':
+          description: Done
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/invoices:
+    get:
+      operationId: adminListInvoices
+      summary: List invoices
+      tags:
+      - Admin finance
+      parameters:
+      - name: contractAccountId
+        in: query
+        required: false
+        schema: *id001
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - draft
+          - issued
+          - paid
+          - overdue
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Invoice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/invoices/generate:
+    post:
+      operationId: adminGenerateInvoices
+      summary: Generate invoices for a period
+      tags:
+      - Admin finance
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoiceRun'
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobId:
+                    type: string
+                required:
+                - jobId
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/invoices/{invoiceId}/pdf-url:
+    get:
+      operationId: adminInvoicePdf
+      summary: Get a link to the invoice PDF
+      tags:
+      - Admin finance
+      parameters:
+      - name: invoiceId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignedUrl'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/invoices/{invoiceId}/mark-paid:
+    post:
+      operationId: adminMarkInvoicePaid
+      summary: Record an invoice as paid
+      tags:
+      - Admin finance
+      parameters:
+      - name: invoiceId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reference:
+                  type: string
+              required:
+              - reference
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invoice'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/payments:
+    get:
+      operationId: adminListPayments
+      summary: List payments
+      tags:
+      - Admin finance
+      parameters:
+      - name: method
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - cash
+          - card
+          - contract
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+      - $ref: '#/components/parameters/From'
+      - $ref: '#/components/parameters/To'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/payments/{paymentId}/refunds:
+    post:
+      operationId: adminRefund
+      summary: Refund a card payment
+      tags:
+      - Admin finance
+      parameters:
+      - name: paymentId
+        in: path
+        required: true
+        schema: *id001
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refund'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422': *id002
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/subscriptions:
+    get:
+      operationId: adminListSubscriptions
+      summary: List driver subscriptions for a week
+      tags:
+      - Admin finance
+      parameters:
+      - name: weekStart
+        in: query
+        required: false
+        schema: *id004
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - due
+          - paid
+          - overdue
+          - waived
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/subscriptions/{subscriptionId}/eft-payment:
+    post:
+      operationId: adminRecordEft
+      summary: Record an EFT payment
+      tags:
+      - Admin finance
+      parameters:
+      - name: subscriptionId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EftPayment'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/subscriptions/{subscriptionId}/waive:
+    post:
+      operationId: adminWaiveSubscription
+      summary: Waive a week's fee
+      tags:
+      - Admin finance
+      parameters:
+      - name: subscriptionId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+              required:
+              - reason
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/payouts:
+    get:
+      operationId: adminListPayouts
+      summary: List weekly driver payouts
+      tags:
+      - Admin finance
+      parameters:
+      - name: weekStart
+        in: query
+        required: false
+        schema: *id004
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - pending
+          - paid
+          - failed
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Payout'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/payouts/{payoutId}/mark-paid:
+    post:
+      operationId: adminMarkPayoutPaid
+      summary: Record a payout as paid
+      tags:
+      - Admin finance
+      parameters:
+      - name: payoutId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                bankRef:
+                  type: string
+              required:
+              - bankRef
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payout'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/support-tickets:
+    get:
+      operationId: adminListTickets
+      summary: List support tickets
+      tags:
+      - Admin support
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - open
+          - in_progress
+          - closed
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SupportTicket'
+                  nextCursor:
+                    type: string
+                required:
+                - items
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/support-tickets/{ticketId}:
+    get:
+      operationId: adminGetTicket
+      summary: Get a support ticket
+      tags:
+      - Admin support
+      parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportTicket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+    patch:
+      operationId: adminUpdateTicket
+      summary: Assign or change a ticket's status
+      tags:
+      - Admin support
+      parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - open
+                  - in_progress
+                  - closed
+                assignedTo: *id001
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportTicket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/support-tickets/{ticketId}/messages:
+    post:
+      operationId: adminReplyTicket
+      summary: Reply on a support ticket
+      tags:
+      - Admin support
+      parameters:
+      - name: ticketId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportMessage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/reports/{report}:
+    get:
+      operationId: adminReport
+      summary: Trips, revenue, cancellations or driver activity
+      tags:
+      - Admin reports
+      description: format=xlsx returns an Excel file (FR-A-15).
+      parameters:
+      - name: report
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - trips
+          - revenue
+          - cancellations
+          - drivers
+      - $ref: '#/components/parameters/From'
+      - $ref: '#/components/parameters/To'
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - json
+          - xlsx
+          default: json
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/landmarks:
+    get:
+      operationId: adminListLandmarks
+      summary: List landmarks
+      tags:
+      - Admin map data
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Landmark'
+                  nextCursor:
+                    type: string
+                required:
+                - items
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+    post:
+      operationId: adminCreateLandmark
+      summary: Add a landmark
+      tags:
+      - Admin map data
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LandmarkInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Landmark'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/landmarks/{landmarkId}:
+    patch:
+      operationId: adminUpdateLandmark
+      summary: Edit a landmark
+      tags:
+      - Admin map data
+      parameters:
+      - name: landmarkId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LandmarkInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Landmark'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+    delete:
+      operationId: adminDeleteLandmark
+      summary: Remove a landmark
+      tags:
+      - Admin map data
+      parameters:
+      - name: landmarkId
+        in: path
+        required: true
+        schema: *id001
+      responses:
+        '204':
+          description: Done
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/flagged-roads:
+    get:
+      operationId: adminListFlaggedRoads
+      summary: Possible missing roads
+      tags:
+      - Admin map data
+      parameters:
+      - name: reviewStatus
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - new
+          - added_to_osm
+          - ignored
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FlaggedRoad'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/flagged-roads/{segmentId}:
+    patch:
+      operationId: adminReviewFlaggedRoad
+      summary: Mark a flagged road as added or ignored
+      tags:
+      - Admin map data
+      parameters:
+      - name: segmentId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reviewStatus:
+                  type: string
+                  enum:
+                  - added_to_osm
+                  - ignored
+              required:
+              - reviewStatus
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FlaggedRoad'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/settings:
+    get:
+      operationId: adminGetSettings
+      summary: Get tunable settings
+      tags:
+      - Admin settings
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+    patch:
+      operationId: adminUpdateSettings
+      summary: Change tunable settings
+      tags:
+      - Admin settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Settings'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/staff:
+    get:
+      operationId: adminListStaff
+      summary: List staff accounts
+      tags:
+      - Admin settings
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StaffUser'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+    post:
+      operationId: adminCreateStaff
+      summary: Invite a staff member
+      tags:
+      - Admin settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffUser'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/staff/{staffId}:
+    patch:
+      operationId: adminUpdateStaff
+      summary: Change a staff member's role or status
+      tags:
+      - Admin settings
+      parameters:
+      - name: staffId
+        in: path
+        required: true
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffUser'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+  /admin/audit-log:
+    get:
+      operationId: adminAuditLog
+      summary: Staff action log
+      tags:
+      - Admin settings
+      parameters:
+      - name: staffUserId
+        in: query
+        required: false
+        schema: *id001
+      - name: entityType
+        in: query
+        required: false
+        schema:
+          type: string
+      - $ref: '#/components/parameters/From'
+      - $ref: '#/components/parameters/To'
+      - $ref: '#/components/parameters/Cursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditEntry'
+                  nextCursor:
+                    type: string
+                required:
+                - items
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+      security:
+      - staffAuth: []
+components:
+  securitySchemes:
+    userAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token from verifyOtp or refreshTokens (riders and drivers)
+    staffAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Staff access token from staffTwoFactor; role checked on every request
+    providerSignature:
+      type: apiKey
+      in: header
+      name: X-Signature
+      description: The payment provider's signature over the request body
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: A unique value per action (UUID). Retrying with the same key returns the first result instead of repeating
+        the action.
+      schema:
+        type: string
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+      description: nextCursor from the previous page
+    Limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    From:
+      name: from
+      in: query
+      required: false
+      schema: *id005
+    To:
+      name: to
+      in: query
+      required: false
+      schema: *id005
+  responses:
+    BadRequest:
+      description: The request is malformed or fails validation
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Missing or expired access token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Not allowed for this user or role
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: No such resource, or not yours
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: Not allowed in the current state, e.g. the trip has already started
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unprocessable:
+      description: Understood but rejected, e.g. outside the service zone
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooManyRequests:
+      description: Rate limit reached; retry after the Retry-After header
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable code, e.g. TRIP_NOT_CANCELLABLE
+        message:
+          type: string
+          description: Readable explanation
+        details:
+          type: object
+          additionalProperties: true
+      required:
+      - code
+      - message
+    LatLng:
+      type: object
+      properties:
+        lat:
+          type: number
+          minimum: -90
+          maximum: 90
+        lng:
+          type: number
+          minimum: -180
+          maximum: 180
+      required:
+      - lat
+      - lng
+    Money:
+      type: object
+      properties:
+        amountCents: &id006
+          type: integer
+          minimum: 0
+          description: Amount in cents of Namibian dollars (N$45.50 = 4550)
+        currency:
+          type: string
+          enum:
+          - NAD
+          default: NAD
+      required:
+      - amountCents
+      - currency
+    PlaceInput:
+      type: object
+      properties:
+        location:
+          $ref: '#/components/schemas/LatLng'
+        label:
+          type: string
+          description: Place name or address shown to the driver
+        landmarkId:
+          type: string
+          format: uuid
+          description: Set when the rider picked a landmark
+        savedPlaceId:
+          type: string
+          format: uuid
+          description: Set when the rider picked a saved place
+      required:
+      - location
+      - label
+    PlaceResult:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Landmark id, or a Photon id for map results
+        source:
+          type: string
+          enum:
+          - landmark
+          - map
+          - saved_place
+        name:
+          type: string
+        address:
+          type: string
+        category:
+          type: string
+        location:
+          $ref: '#/components/schemas/LatLng'
+        distanceM:
+          type: integer
+          description: Distance from the search point, when one was given
+      required:
+      - id
+      - source
+      - name
+      - location
+    SavedPlace:
+      type: object
+      properties:
+        id: *id001
+        label:
+          type: string
+          enum:
+          - home
+          - work
+          - school
+          - other
+        name:
+          type: string
+        location:
+          $ref: '#/components/schemas/LatLng'
+        address:
+          type: string
+        note:
+          type: string
+          maxLength: 100
+      required:
+      - id
+      - label
+      - name
+      - location
+    SavedPlaceInput:
+      type: object
+      properties:
+        label:
+          type: string
+          enum:
+          - home
+          - work
+          - school
+          - other
+        name:
+          type: string
+        location:
+          $ref: '#/components/schemas/LatLng'
+        address:
+          type: string
+        note:
+          type: string
+          maxLength: 100
+      required:
+      - label
+      - name
+      - location
+    User:
+      type: object
+      properties:
+        id: *id001
+        phone:
+          type: string
+          example: '+264811234567'
+        firstName:
+          type: string
+        lastName:
+          type: string
+        email:
+          type: string
+          format: email
+        photoUrl:
+          type: string
+          format: uri
+        isRider:
+          type: boolean
+        isDriver:
+          type: boolean
+        status:
+          type: string
+          enum:
+          - active
+          - suspended
+          - deleted
+      required:
+      - id
+      - phone
+      - status
+    TokenPair:
+      type: object
+      properties:
+        accessToken:
+          type: string
+          description: JWT, valid 15 minutes
+        refreshToken:
+          type: string
+          description: Valid 30 days; replaced on every refresh
+        expiresIn:
+          type: integer
+          example: 900
+      required:
+      - accessToken
+      - refreshToken
+      - expiresIn
+    DeviceInput:
+      type: object
+      properties:
+        platform:
+          type: string
+          enum:
+          - android
+          - ios
+        app:
+          type: string
+          enum:
+          - rider
+          - driver
+        pushToken:
+          type: string
+          description: Expo push token
+        appVersion:
+          type: string
+      required:
+      - platform
+      - app
+      - pushToken
+    RideType:
+      type: object
+      properties:
+        id: *id001
+        code:
+          type: string
+          example: standard
+        name:
+          type: string
+        seats:
+          type: integer
+        baseFareCents: *id006
+        perKmCents: *id006
+        perMinuteCents: *id006
+        minimumFareCents: *id006
+        active:
+          type: boolean
+      required:
+      - id
+      - code
+      - name
+      - seats
+    QuoteRequest:
+      type: object
+      properties:
+        pickup:
+          $ref: '#/components/schemas/PlaceInput'
+        dropoff:
+          $ref: '#/components/schemas/PlaceInput'
+        scheduledFor:
+          type: string
+          format: date-time
+          description: Pickup time for a scheduled ride; any future date and time
+      required:
+      - pickup
+      - dropoff
+    QuoteOption:
+      type: object
+      properties:
+        rideTypeId: *id001
+        code:
+          type: string
+        name:
+          type: string
+        seats:
+          type: integer
+        fare:
+          $ref: '#/components/schemas/Money'
+        pickupEtaS:
+          type: integer
+          description: Seconds until the nearest driver could arrive; instant rides only
+      required:
+      - rideTypeId
+      - code
+      - name
+      - fare
+    Quote:
+      type: object
+      properties:
+        quoteId: *id001
+        expiresAt: *id005
+        inServiceZone:
+          type: boolean
+        distanceM:
+          type: integer
+        durationS:
+          type: integer
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuoteOption'
+      required:
+      - quoteId
+      - expiresAt
+      - inServiceZone
+      - options
+    CreateTripRequest:
+      type: object
+      properties:
+        quoteId: *id001
+        rideTypeId: *id001
+        paymentMethod:
+          type: string
+          enum:
+          - cash
+          - card
+          - contract
+        paymentMethodId:
+          type: string
+          format: uuid
+          description: Required for card
+        contractAccountId:
+          type: string
+          format: uuid
+          description: Required for contract
+        pickupNote:
+          type: string
+          maxLength: 100
+        scheduledFor:
+          type: string
+          format: date-time
+          description: Omit for an instant ride
+      required:
+      - quoteId
+      - rideTypeId
+      - paymentMethod
+    VehiclePublic:
+      type: object
+      properties:
+        make:
+          type: string
+        model:
+          type: string
+        colour:
+          type: string
+        plate:
+          type: string
+      required:
+      - make
+      - model
+      - colour
+      - plate
+    DriverPublic:
+      type: object
+      properties:
+        driverId: *id001
+        firstName:
+          type: string
+        photoUrl:
+          type: string
+          format: uri
+        rating:
+          type: number
+        permitVerified:
+          type: boolean
+        vehicle:
+          $ref: '#/components/schemas/VehiclePublic'
+      required:
+      - driverId
+      - firstName
+      - vehicle
+      - permitVerified
+    RiderPublic:
+      type: object
+      properties:
+        riderId: *id001
+        firstName:
+          type: string
+        rating:
+          type: number
+      required:
+      - riderId
+      - firstName
+    Trip:
+      type: object
+      properties:
+        id: *id001
+        status:
+          type: string
+          enum: *id007
+        bookingType:
+          type: string
+          enum:
+          - instant
+          - scheduled
+        scheduledFor: *id005
+        pickup:
+          $ref: '#/components/schemas/PlaceInput'
+        dropoff:
+          $ref: '#/components/schemas/PlaceInput'
+        pickupNote:
+          type: string
+        rideType:
+          $ref: '#/components/schemas/RideType'
+        fare:
+          $ref: '#/components/schemas/Money'
+        paymentMethod:
+          type: string
+          enum:
+          - cash
+          - card
+          - contract
+        driver:
+          $ref: '#/components/schemas/DriverPublic'
+        rider:
+          $ref: '#/components/schemas/RiderPublic'
+        etaS:
+          type: integer
+          description: Seconds until pickup while the driver is on the way
+        quotedDistanceM:
+          type: integer
+        actualDistanceM:
+          type: integer
+        cancelledBy:
+          type: string
+          enum:
+          - rider
+          - driver
+          - staff
+          - system
+        requestedAt: *id005
+        acceptedAt: *id005
+        arrivedAt: *id005
+        startedAt: *id005
+        completedAt: *id005
+        cancelledAt: *id005
+        createdAt: *id005
+      required:
+      - id
+      - status
+      - bookingType
+      - pickup
+      - dropoff
+      - fare
+      - paymentMethod
+      - createdAt
+    TripPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Trip'
+        nextCursor:
+          type: string
+      required:
+      - items
+    TripEvent:
+      type: object
+      properties:
+        fromStatus:
+          type: string
+          enum: *id007
+        toStatus:
+          type: string
+          enum: *id007
+        actorType:
+          type: string
+          enum:
+          - rider
+          - driver
+          - staff
+          - system
+        at: *id005
+      required:
+      - toStatus
+      - actorType
+      - at
+    Rating:
+      type: object
+      properties:
+        stars:
+          type: integer
+          minimum: 1
+          maximum: 5
+        comment:
+          type: string
+          maxLength: 500
+      required:
+      - stars
+    CancelRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 300
+    ShareLink:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+        expiresAt: *id005
+      required:
+      - url
+    SharedTripView:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: *id007
+        driverFirstName:
+          type: string
+        vehiclePlate:
+          type: string
+        vehicle:
+          type: string
+          description: Make, model and colour
+        driverLocation:
+          $ref: '#/components/schemas/LatLng'
+        etaS:
+          type: integer
+        pickup:
+          $ref: '#/components/schemas/LatLng'
+        dropoff:
+          $ref: '#/components/schemas/LatLng'
+      required:
+      - status
+    TripMessage:
+      type: object
+      properties:
+        id: *id001
+        from:
+          type: string
+          enum:
+          - rider
+          - driver
+        body:
+          type: string
+          maxLength: 500
+        sentAt: *id005
+      required:
+      - id
+      - from
+      - body
+      - sentAt
+    Receipt:
+      type: object
+      properties:
+        tripId: *id001
+        fare:
+          $ref: '#/components/schemas/Money'
+        paymentMethod:
+          type: string
+        cardLast4:
+          type: string
+        distanceM:
+          type: integer
+        startedAt: *id005
+        completedAt: *id005
+        pdfUrl:
+          type: string
+          format: uri
+      required:
+      - tripId
+      - fare
+      - paymentMethod
+    Schedule:
+      type: object
+      properties:
+        id: *id001
+        pickup:
+          $ref: '#/components/schemas/PlaceInput'
+        dropoff:
+          $ref: '#/components/schemas/PlaceInput'
+        pickupNote:
+          type: string
+          maxLength: 100
+        rideTypeId: *id001
+        daysOfWeek:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 7
+        pickupTime:
+          type: string
+          pattern: ^[0-2][0-9]:[0-5][0-9]$
+          example: 06:45
+          description: Windhoek time
+        startsOn: *id004
+        endsOn: *id004
+        paymentMethod:
+          type: string
+          enum:
+          - cash
+          - card
+          - contract
+        contractAccountId: *id001
+        active:
+          type: boolean
+      required:
+      - id
+      - pickup
+      - dropoff
+      - rideTypeId
+      - daysOfWeek
+      - pickupTime
+      - startsOn
+      - paymentMethod
+      - active
+    ScheduleInput:
+      type: object
+      properties:
+        pickup:
+          $ref: '#/components/schemas/PlaceInput'
+        dropoff:
+          $ref: '#/components/schemas/PlaceInput'
+        pickupNote:
+          type: string
+          maxLength: 100
+        rideTypeId: *id001
+        daysOfWeek:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 7
+        pickupTime:
+          type: string
+          example: 06:45
+        startsOn: *id004
+        endsOn: *id004
+        paymentMethod:
+          type: string
+          enum:
+          - cash
+          - card
+          - contract
+        contractAccountId: *id001
+        active:
+          type: boolean
+      required:
+      - pickup
+      - dropoff
+      - rideTypeId
+      - daysOfWeek
+      - pickupTime
+      - startsOn
+      - paymentMethod
+    PaymentMethod:
+      type: object
+      properties:
+        id: *id001
+        brand:
+          type: string
+          example: Visa
+        last4:
+          type: string
+          pattern: ^[0-9]{4}$
+        expMonth:
+          type: integer
+        expYear:
+          type: integer
+        isDefault:
+          type: boolean
+      required:
+      - id
+      - brand
+      - last4
+    CardSetup:
+      type: object
+      properties:
+        provider:
+          type: string
+        setupUrl:
+          type: string
+          format: uri
+          description: The provider's secure card form
+        sessionToken:
+          type: string
+          description: For the provider's mobile SDK, if it has one
+        expiresAt: *id005
+      required:
+      - provider
+    Payment:
+      type: object
+      properties:
+        id: *id001
+        tripId: *id001
+        invoiceId: *id001
+        method:
+          type: string
+          enum:
+          - cash
+          - card
+          - contract
+        amount:
+          $ref: '#/components/schemas/Money'
+        status:
+          type: string
+          enum:
+          - pending
+          - succeeded
+          - failed
+          - refunded
+          - partly_refunded
+        providerRef:
+          type: string
+        createdAt: *id005
+        settledAt: *id005
+      required:
+      - id
+      - method
+      - amount
+      - status
+      - createdAt
+    PaymentPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Payment'
+        nextCursor:
+          type: string
+      required:
+      - items
+    Refund:
+      type: object
+      properties:
+        id: *id001
+        paymentId: *id001
+        amount:
+          $ref: '#/components/schemas/Money'
+        reason:
+          type: string
+        status:
+          type: string
+          enum:
+          - pending
+          - succeeded
+          - failed
+        createdAt: *id005
+      required:
+      - id
+      - paymentId
+      - amount
+      - status
+    RefundRequest:
+      type: object
+      properties:
+        amountCents: *id006
+        reason:
+          type: string
+      required:
+      - amountCents
+      - reason
+    SosRequest:
+      type: object
+      properties:
+        tripId: *id001
+        location:
+          $ref: '#/components/schemas/LatLng'
+        raisedFrom:
+          type: string
+          enum:
+          - rider
+          - driver
+      required:
+      - location
+      - raisedFrom
+    SosAlert:
+      type: object
+      properties:
+        id: *id001
+        tripId: *id001
+        raisedBy:
+          type: string
+          enum:
+          - rider
+          - driver
+        raisedById: *id001
+        location:
+          $ref: '#/components/schemas/LatLng'
+        status:
+          type: string
+          enum:
+          - open
+          - acknowledged
+          - resolved
+        notes:
+          type: string
+        createdAt: *id005
+        resolvedAt: *id005
+      required:
+      - id
+      - raisedBy
+      - location
+      - status
+      - createdAt
+    SupportTicketInput:
+      type: object
+      properties:
+        tripId: *id001
+        kind:
+          type: string
+          enum:
+          - complaint
+          - lost_item
+          - payment
+          - other
+        description:
+          type: string
+          maxLength: 2000
+      required:
+      - kind
+      - description
+    SupportTicket:
+      type: object
+      properties:
+        id: *id001
+        tripId: *id001
+        kind:
+          type: string
+          enum:
+          - complaint
+          - lost_item
+          - payment
+          - other
+        description:
+          type: string
+        status:
+          type: string
+          enum:
+          - open
+          - in_progress
+          - closed
+        assignedTo: *id001
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportMessage'
+        createdAt: *id005
+      required:
+      - id
+      - kind
+      - description
+      - status
+      - createdAt
+    SupportMessage:
+      type: object
+      properties:
+        id: *id001
+        authorType:
+          type: string
+          enum:
+          - rider
+          - driver
+          - staff
+        body:
+          type: string
+        createdAt: *id005
+      required:
+      - id
+      - authorType
+      - body
+      - createdAt
+    MessageInput:
+      type: object
+      properties:
+        body:
+          type: string
+          maxLength: 2000
+      required:
+      - body
+    Driver:
+      type: object
+      properties:
+        id: *id001
+        user:
+          $ref: '#/components/schemas/User'
+        approvalStatus:
+          type: string
+          enum:
+          - pending
+          - approved
+          - rejected
+          - suspended
+        rejectionReason:
+          type: string
+        rating:
+          type: number
+        subscriptionStatus:
+          type: string
+          enum:
+          - due
+          - paid
+          - overdue
+          - waived
+        currentVehicleId: *id001
+        canGoOnline:
+          type: boolean
+        blockedReasons:
+          type: array
+          items:
+            type: string
+            enum:
+            - not_approved
+            - document_expired
+            - subscription_overdue
+            - suspended
+      required:
+      - id
+      - approvalStatus
+      - canGoOnline
+    DriverPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Driver'
+        nextCursor:
+          type: string
+      required:
+      - items
+    DriverRegistration:
+      type: object
+      properties:
+        firstName:
+          type: string
+        lastName:
+          type: string
+        email:
+          type: string
+          format: email
+      required:
+      - firstName
+      - lastName
+    Vehicle:
+      type: object
+      properties:
+        id: *id001
+        make:
+          type: string
+        model:
+          type: string
+        colour:
+          type: string
+        year:
+          type: integer
+        plate:
+          type: string
+        seats:
+          type: integer
+        rideTypeId: *id001
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - inactive
+      required:
+      - id
+      - make
+      - model
+      - colour
+      - plate
+      - seats
+      - status
+    VehicleInput:
+      type: object
+      properties:
+        make:
+          type: string
+        model:
+          type: string
+        colour:
+          type: string
+        year:
+          type: integer
+        plate:
+          type: string
+        seats:
+          type: integer
+          minimum: 1
+          maximum: 8
+        rideTypeId: *id001
+      required:
+      - make
+      - model
+      - colour
+      - year
+      - plate
+      - seats
+      - rideTypeId
+    DocumentType:
+      type: string
+      enum:
+      - driving_licence
+      - transport_permit
+      - vehicle_registration
+      - roadworthy
+      - insurance
+      - profile_photo
+    UploadUrlRequest:
+      type: object
+      properties:
+        docType:
+          $ref: '#/components/schemas/DocumentType'
+        contentType:
+          type: string
+          enum:
+          - image/jpeg
+          - image/png
+          - application/pdf
+      required:
+      - docType
+      - contentType
+    UploadUrl:
+      type: object
+      properties:
+        uploadUrl:
+          type: string
+          format: uri
+          description: Pre-signed S3 URL; PUT the file here
+        fileKey:
+          type: string
+        expiresAt: *id005
+      required:
+      - uploadUrl
+      - fileKey
+      - expiresAt
+    DriverDocumentInput:
+      type: object
+      properties:
+        docType:
+          $ref: '#/components/schemas/DocumentType'
+        fileKey:
+          type: string
+        docNumber:
+          type: string
+        expiresOn: *id004
+        vehicleId: *id001
+      required:
+      - docType
+      - fileKey
+    DriverDocument:
+      type: object
+      properties:
+        id: *id001
+        driverId: *id001
+        vehicleId: *id001
+        docType:
+          $ref: '#/components/schemas/DocumentType'
+        docNumber:
+          type: string
+        expiresOn: *id004
+        reviewStatus:
+          type: string
+          enum:
+          - pending
+          - approved
+          - rejected
+        rejectionReason:
+          type: string
+        createdAt: *id005
+      required:
+      - id
+      - docType
+      - reviewStatus
+      - createdAt
+    ReviewDecision:
+      type: object
+      properties:
+        decision:
+          type: string
+          enum:
+          - approved
+          - rejected
+        reason:
+          type: string
+      required:
+      - decision
+    GoOnlineRequest:
+      type: object
+      properties:
+        vehicleId: *id001
+        location:
+          $ref: '#/components/schemas/LatLng'
+      required:
+      - location
+    LocationPoint:
+      type: object
+      properties:
+        lat:
+          type: number
+        lng:
+          type: number
+        heading:
+          type: integer
+          minimum: 0
+          maximum: 359
+        speedMps:
+          type: number
+        accuracyM:
+          type: number
+        recordedAt: *id005
+      required:
+      - lat
+      - lng
+      - recordedAt
+    LocationBatch:
+      type: object
+      properties:
+        tripId: *id001
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/LocationPoint'
+      required:
+      - points
+    Offer:
+      type: object
+      properties:
+        offerId: *id001
+        tripId: *id001
+        pickupArea:
+          type: string
+        dropoffArea:
+          type: string
+        pickup:
+          $ref: '#/components/schemas/LatLng'
+        pickupDistanceM:
+          type: integer
+        pickupEtaS:
+          type: integer
+        fare:
+          $ref: '#/components/schemas/Money'
+        paymentMethod:
+          type: string
+          enum:
+          - cash
+          - card
+          - contract
+        bookingType:
+          type: string
+          enum:
+          - instant
+          - scheduled
+        scheduledFor: *id005
+        expiresAt: *id005
+      required:
+      - offerId
+      - tripId
+      - pickupArea
+      - dropoffArea
+      - fare
+      - paymentMethod
+      - expiresAt
+    EndTripRequest:
+      type: object
+      properties:
+        location:
+          $ref: '#/components/schemas/LatLng'
+      required:
+      - location
+    CashReceived:
+      type: object
+      properties:
+        amountCents: *id006
+      required:
+      - amountCents
+    Earnings:
+      type: object
+      properties:
+        periodStart: *id004
+        periodEnd: *id004
+        trips:
+          type: integer
+        cash:
+          $ref: '#/components/schemas/Money'
+        card:
+          $ref: '#/components/schemas/Money'
+        total:
+          $ref: '#/components/schemas/Money'
+        subscriptionDeducted:
+          $ref: '#/components/schemas/Money'
+        expectedPayout:
+          $ref: '#/components/schemas/Money'
+      required:
+      - periodStart
+      - periodEnd
+      - trips
+      - cash
+      - card
+      - total
+    Subscription:
+      type: object
+      properties:
+        id: *id001
+        driverId: *id001
+        weekStart: *id004
+        fee:
+          $ref: '#/components/schemas/Money'
+        paidFromCard:
+          $ref: '#/components/schemas/Money'
+        paidByEft:
+          $ref: '#/components/schemas/Money'
+        status:
+          type: string
+          enum:
+          - due
+          - paid
+          - overdue
+          - waived
+        paidAt: *id005
+      required:
+      - id
+      - weekStart
+      - fee
+      - status
+    EftPayment:
+      type: object
+      properties:
+        amountCents: *id006
+        reference:
+          type: string
+      required:
+      - amountCents
+      - reference
+    Payout:
+      type: object
+      properties:
+        id: *id001
+        driverId: *id001
+        periodStart: *id004
+        periodEnd: *id004
+        cardEarnings:
+          $ref: '#/components/schemas/Money'
+        subscriptionDeducted:
+          $ref: '#/components/schemas/Money'
+        payout:
+          $ref: '#/components/schemas/Money'
+        status:
+          type: string
+          enum:
+          - pending
+          - paid
+          - failed
+        bankRef:
+          type: string
+        paidAt: *id005
+      required:
+      - id
+      - periodStart
+      - periodEnd
+      - payout
+      - status
+    ContractAccount:
+      type: object
+      properties:
+        id: *id001
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+          - school
+          - company
+        billingContactName:
+          type: string
+        billingEmail:
+          type: string
+          format: email
+        billingPhone:
+          type: string
+        billingAddress:
+          type: string
+        status:
+          type: string
+          enum:
+          - active
+          - suspended
+          - closed
+      required:
+      - id
+      - name
+      - kind
+      - status
+    ContractAccountInput:
+      type: object
+      properties:
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+          - school
+          - company
+        billingContactName:
+          type: string
+        billingEmail:
+          type: string
+          format: email
+        billingPhone:
+          type: string
+        billingAddress:
+          type: string
+        status:
+          type: string
+          enum:
+          - active
+          - suspended
+          - closed
+      required:
+      - name
+      - kind
+      - billingContactName
+      - billingEmail
+    ContractRiderInput:
+      type: object
+      properties:
+        phone:
+          type: string
+        reference:
+          type: string
+      required:
+      - phone
+    Invoice:
+      type: object
+      properties:
+        id: *id001
+        contractAccountId: *id001
+        number:
+          type: string
+        periodStart: *id004
+        periodEnd: *id004
+        total:
+          $ref: '#/components/schemas/Money'
+        status:
+          type: string
+          enum:
+          - draft
+          - issued
+          - paid
+          - overdue
+        issuedAt: *id005
+        paidAt: *id005
+      required:
+      - id
+      - contractAccountId
+      - number
+      - periodStart
+      - periodEnd
+      - total
+      - status
+    InvoiceRun:
+      type: object
+      properties:
+        contractAccountId: *id001
+        periodStart: *id004
+        periodEnd: *id004
+      required:
+      - periodStart
+      - periodEnd
+    SignedUrl:
+      type: object
+      properties:
+        url:
+          type: string
+          format: uri
+        expiresAt: *id005
+      required:
+      - url
+      - expiresAt
+    GeoJsonMultiPolygon:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+          - MultiPolygon
+        coordinates:
+          type: array
+          items:
+            type: array
+            items:
+              type: array
+              items:
+                type: array
+                items:
+                  type: number
+      required:
+      - type
+      - coordinates
+      description: GeoJSON, longitude before latitude
+    GeoJsonLineString:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+          - LineString
+        coordinates:
+          type: array
+          items:
+            type: array
+            items:
+              type: number
+      required:
+      - type
+      - coordinates
+      description: GeoJSON, longitude before latitude
+    Zone:
+      type: object
+      properties:
+        id: *id001
+        name:
+          type: string
+        area:
+          $ref: '#/components/schemas/GeoJsonMultiPolygon'
+        active:
+          type: boolean
+      required:
+      - id
+      - name
+      - area
+      - active
+    ZoneInput:
+      type: object
+      properties:
+        name:
+          type: string
+        area:
+          $ref: '#/components/schemas/GeoJsonMultiPolygon'
+        active:
+          type: boolean
+      required:
+      - name
+      - area
+    Landmark:
+      type: object
+      properties:
+        id: *id001
+        name:
+          type: string
+        aliases:
+          type: array
+          items:
+            type: string
+        category:
+          type: string
+        location:
+          $ref: '#/components/schemas/LatLng'
+        timesChosen:
+          type: integer
+        active:
+          type: boolean
+      required:
+      - id
+      - name
+      - location
+      - active
+    LandmarkInput:
+      type: object
+      properties:
+        name:
+          type: string
+        aliases:
+          type: array
+          items:
+            type: string
+        category:
+          type: string
+        location:
+          $ref: '#/components/schemas/LatLng'
+        active:
+          type: boolean
+      required:
+      - name
+      - location
+    FlaggedRoad:
+      type: object
+      properties:
+        id: *id001
+        path:
+          $ref: '#/components/schemas/GeoJsonLineString'
+        driverCount:
+          type: integer
+        firstSeenAt: *id005
+        lastSeenAt: *id005
+        reviewStatus:
+          type: string
+          enum:
+          - new
+          - added_to_osm
+          - ignored
+      required:
+      - id
+      - path
+      - driverCount
+      - reviewStatus
+    LiveSnapshot:
+      type: object
+      properties:
+        drivers:
+          type: array
+          items:
+            type: object
+            properties:
+              driverId: *id001
+              location:
+                $ref: '#/components/schemas/LatLng'
+              state:
+                type: string
+                enum:
+                - free
+                - offered
+                - on_trip
+              updatedAt: *id005
+        activeTrips:
+          type: array
+          items:
+            $ref: '#/components/schemas/Trip'
+        openSosAlerts:
+          type: array
+          items:
+            $ref: '#/components/schemas/SosAlert'
+      required:
+      - drivers
+      - activeTrips
+      - openSosAlerts
+    StaffUser:
+      type: object
+      properties:
+        id: *id001
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+        role:
+          type: string
+          enum:
+          - admin
+          - operations
+          - finance
+        status:
+          type: string
+          enum:
+          - active
+          - disabled
+      required:
+      - id
+      - email
+      - name
+      - role
+      - status
+    StaffInput:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+        role:
+          type: string
+          enum:
+          - admin
+          - operations
+          - finance
+        status:
+          type: string
+          enum:
+          - active
+          - disabled
+      required:
+      - email
+      - name
+      - role
+    AuditEntry:
+      type: object
+      properties:
+        id:
+          type: integer
+        staffUserId: *id001
+        action:
+          type: string
+          example: driver.approve
+        entityType:
+          type: string
+        entityId: *id001
+        before:
+          type: object
+        after:
+          type: object
+        createdAt: *id005
+      required:
+      - id
+      - staffUserId
+      - action
+      - createdAt
+    Settings:
+      type: object
+      properties:
+        matchingRadiusM:
+          type: integer
+          example: 5000
+        offerTimeoutS:
+          type: integer
+          example: 15
+        matchingMaxSearchS:
+          type: integer
+          example: 180
+        weeklySubscriptionFeeCents: *id006

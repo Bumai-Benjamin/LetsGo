@@ -1,0 +1,10 @@
+pnpm-lock.yaml
+node_modules/
+dist/
+build/
+coverage/
+.turbo/
+.expo/
+
+# Generated API specs: validated in CI instead of reformatted
+docs/api/*.yaml
