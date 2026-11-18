@@ -12,7 +12,9 @@ LetsGo/
     rider/        Rider app (React Native with Expo)
     driver/       Driver app (React Native with Expo)
     admin/        Admin dashboard (React web app)
-    api/          Backend and workers
+    api/          Backend and workers (NestJS)
+  supabase/
+    migrations/   Database schema as SQL (PostgreSQL + PostGIS on Supabase)
   packages/
     types/        Shared TypeScript types
     api-client/   Typed client used by the apps and dashboard
@@ -36,16 +38,26 @@ pnpm install
 
 ## Common commands
 
-| Command                  | What it does                                  |
-| ------------------------ | --------------------------------------------- |
-| `pnpm check`             | Lint, typecheck, test and build every package |
-| `pnpm lint`              | Lint every package                            |
-| `pnpm test`              | Run every package's tests                     |
-| `pnpm format`            | Format the code with Prettier                 |
-| `pnpm validate:openapi`  | Validate `docs/api/letsgo-openapi.yaml`       |
-| `pnpm validate:asyncapi` | Validate `docs/api/letsgo-asyncapi.yaml`      |
+| Command                  | What it does                                     |
+| ------------------------ | ------------------------------------------------ |
+| `pnpm check`             | Lint, typecheck, test and build every package    |
+| `pnpm lint`              | Lint every package                               |
+| `pnpm test`              | Run every package's tests                        |
+| `pnpm format`            | Format the code with Prettier                    |
+| `pnpm validate:openapi`  | Validate `docs/api/letsgo-openapi.yaml`          |
+| `pnpm validate:asyncapi` | Validate `docs/api/letsgo-asyncapi.yaml`         |
+| `pnpm test:migrations`   | Apply the database migrations to a test database |
 
-`pnpm validate:openapi` needs Python with `pip install openapi-spec-validator pyyaml`.
+`pnpm validate:openapi` needs Python with `pip install openapi-spec-validator pyyaml`. `pnpm test:migrations` needs PostgreSQL with PostGIS; see [supabase/README.md](supabase/README.md).
+
+## Architecture
+
+- **Supabase** holds the PostgreSQL + PostGIS database, handles login (SMS codes for riders and drivers, email with two-factor for staff) and stores files.
+- **The NestJS API** in `apps/api` is the only way the apps reach data. It runs fares, matching, trip stages, SOS and subscriptions, and will carry live events over Socket.IO.
+- **Redis** (managed) will hold live driver positions, offer locks and timers.
+- **A hosted map service** provides routing and address search.
+
+The API, Redis and database all run in the same region (Frankfurt).
 
 ## Project management
 
