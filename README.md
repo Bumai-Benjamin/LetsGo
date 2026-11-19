@@ -18,7 +18,7 @@ LetsGo/
   packages/
     types/        Shared TypeScript types
     api-client/   Typed client used by the apps and dashboard
-    ui/           Shared app components and the Espresso & Copper theme
+    ui/           Shared app components and the Solar Yellow & Slate Blue theme (light and dark)
   docs/
     api/          REST API (OpenAPI 3.1) and live events (AsyncAPI 3.0)
   scripts/        Repository tooling, such as spec validation
