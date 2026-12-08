@@ -13,9 +13,9 @@ The NestJS server and Redis must run in the same region as the database, or ever
 
 `migrations/` holds the database schema as plain SQL, applied in filename order. They are the single source of truth for the database.
 
-- `..._launch_schema.sql`: the 23 launch tables, enums, indexes and triggers
-- `..._lock_down_and_storage.sql`: row level security on every table with no policies, and no table access for Supabase's `anon` and `authenticated` roles. Only the API reaches the tables. It also creates the private `driver-documents` and `profile-photos` buckets.
-- `..._default_settings.sql`: starting values for the matching settings
+- `20261118..._launch_schema.sql`, `..._lock_down_and_storage.sql`, `..._default_settings.sql`: the first schema, built for in-town rides. Kept because migrations are never edited once applied.
+- `20261208120715_intercity_schema.sql`: replaces the in-town tables with the intercity seat-booking schema from the Database Design doc (8 Dec 2026). Users, staff, riders, devices, saved places, landmarks, the action log and settings carry over. Every table has row level security on with no policies, the `anon` and `authenticated` roles have no access, and the private `documents` bucket holds owner, driver and vehicle papers. The old `driver-documents` bucket is unused and can be deleted in the dashboard.
+- `20261208120858_intercity_settings_and_reference_data.sql`: starting settings (25% deposit, 10% commission, 10-minute seat hold, sales close 30 minutes before, N$ 50 door to door, N$ 30 per extra bag or parcel, Monday payouts), the 4-seat sedan and 14-seat minibus seat layouts, and 15 towns. The deposit, commission and payout day are working figures until management confirms them.
 
 The apps never query tables directly. They log in and upload files with Supabase, and do everything else through the API.
 

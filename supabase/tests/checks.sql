@@ -24,22 +24,34 @@ begin
 end;
 $$;
 
--- The launch tables all exist.
+-- The launch tables all exist, and the in-town tables are gone.
 do $$
 declare
   missing text;
+  leftover text;
 begin
   select string_agg(t, ', ')
   into missing
   from unnest(array[
-    'users', 'staff_users', 'riders', 'devices', 'ride_types', 'drivers', 'vehicles',
-    'driver_documents', 'trips', 'trip_events', 'trip_offers', 'ratings', 'payments',
-    'driver_subscriptions', 'trail_points', 'saved_places', 'landmarks', 'zones',
-    'sos_alerts', 'support_tickets', 'support_messages', 'audit_log', 'settings'
+    'users', 'staff_users', 'riders', 'devices', 'saved_places', 'owners', 'drivers',
+    'seat_layouts', 'vehicles', 'documents', 'towns', 'routes', 'route_points',
+    'departure_series', 'departures', 'departure_stops', 'departure_events', 'seats',
+    'bookings', 'booking_passengers', 'booking_events', 'ratings', 'seat_alerts',
+    'payments', 'refunds', 'payouts', 'trail_points', 'landmarks', 'sos_alerts',
+    'support_tickets', 'support_messages', 'audit_log', 'settings'
   ]) as t
   where to_regclass('public.' || t) is null;
   if missing is not null then
     raise exception 'Missing tables: %', missing;
+  end if;
+
+  select string_agg(t, ', ')
+  into leftover
+  from unnest(array['trips', 'trip_events', 'trip_offers', 'ride_types', 'zones',
+                    'driver_subscriptions', 'driver_documents']) as t
+  where to_regclass('public.' || t) is not null;
+  if leftover is not null then
+    raise exception 'In-town tables still present: %', leftover;
   end if;
 end;
 $$;
@@ -61,65 +73,119 @@ begin
 end;
 $$;
 
--- A trip can have only one accepted offer, and the zone check works.
+-- Seats: a seat can be held only once, seats_left follows the free seats, and the
+-- booking money rules hold.
 do $$
 declare
   rider uuid := gen_random_uuid();
-  driver uuid := gen_random_uuid();
-  ride_type uuid;
-  trip uuid;
+  owner uuid := gen_random_uuid();
+  layout uuid;
+  vehicle uuid;
+  from_town uuid;
+  to_town uuid;
+  route uuid;
+  pickup uuid;
+  dropoff uuid;
+  dep uuid;
+  booking uuid;
+  other uuid;
+  left_now smallint;
 begin
-  insert into auth.users (id) values (rider), (driver);
+  insert into auth.users (id) values (rider), (owner);
   insert into public.users (id, phone, first_name)
-  values (rider, '+264811000001', 'Test rider'), (driver, '+264811000002', 'Test driver');
+  values (rider, '+264811000001', 'Test rider'), (owner, '+264811000002', 'Test owner');
   insert into public.riders (user_id) values (rider);
-  insert into public.drivers (user_id) values (driver);
-  insert into public.ride_types
-    (code, name, seats, base_fare_cents, per_km_cents, per_minute_cents, minimum_fare_cents)
-  values ('test', 'Test', 4, 1000, 800, 100, 2500)
-  returning id into ride_type;
-
-  insert into public.trips (
-    rider_id, ride_type_id, pickup, pickup_label, dropoff, dropoff_label,
-    quoted_distance_m, quoted_duration_s, fare_cents, idempotency_key
+  insert into public.owners (user_id, approval_status) values (owner, 'approved');
+  insert into public.drivers (user_id, owner_id, approval_status) values (owner, owner, 'approved');
+  select id into layout from public.seat_layouts where code = 'quantum_14';
+  insert into public.vehicles (owner_id, seat_layout_id, make, model, colour, year, plate, status)
+  values (owner, layout, 'Toyota', 'Quantum', 'White', 2021, 'TEST 1 W', 'approved')
+  returning id into vehicle;
+  select id into from_town from public.towns where name = 'Windhoek';
+  select id into to_town from public.towns where name = 'Swakopmund';
+  insert into public.routes (from_town_id, to_town_id, distance_m, duration_s)
+  values (from_town, to_town, 355000, 14400) returning id into route;
+  insert into public.route_points (route_id, kind, name, location)
+  values (route, 'pickup', 'Test pickup', extensions.st_geogfromtext('SRID=4326;POINT(17.0790 -22.5680)'))
+  returning id into pickup;
+  insert into public.route_points (route_id, kind, name, location)
+  values (route, 'dropoff', 'Test drop-off', extensions.st_geogfromtext('SRID=4326;POINT(14.5266 -22.6784)'))
+  returning id into dropoff;
+  insert into public.departures (
+    owner_id, route_id, vehicle_id, driver_id, pickup_point_id, dropoff_point_id,
+    departs_at, arrives_at, seat_price_cents, seat_count, seats_left
   ) values (
-    rider, ride_type,
-    extensions.st_geogfromtext('SRID=4326;POINT(17.0832 -22.5609)'), 'Test pickup',
-    extensions.st_geogfromtext('SRID=4326;POINT(17.0950 -22.5750)'), 'Test drop-off',
-    2500, 420, 4500, 'test-1'
-  ) returning id into trip;
+    owner, route, vehicle, owner, pickup, dropoff,
+    now() + interval '1 day', now() + interval '1 day 4 hours', 28000, 14, 14
+  ) returning id into dep;
+  insert into public.seats (departure_id, seat_number)
+  select dep, n from generate_series(1, 14) as n;
 
-  insert into public.trip_offers (trip_id, driver_id, pickup_eta_s, pickup_distance_m, expires_at, outcome)
-  values (trip, driver, 120, 800, now() + interval '15 seconds', 'accepted');
+  select seats_left into left_now from public.departures where id = dep;
+  if left_now <> 14 then
+    raise exception 'seats_left is % after adding 14 free seats', left_now;
+  end if;
+
+  insert into public.bookings (
+    reference, rider_id, departure_id, held_until, bags, parcels, seat_count, fare_cents,
+    deposit_rate, commission_rate, deposit_cents, commission_cents, balance_cents,
+    idempotency_key
+  ) values (
+    'LG-TEST1', rider, dep, now() + interval '10 minutes', 2, 1, 2, 56000,
+    0.25, 0.10, 14000, 5600, 42000, 'test-1'
+  ) returning id into booking;
+  update public.seats set state = 'held', booking_id = booking, held_until = now() + interval '10 minutes'
+  where departure_id = dep and seat_number in (6, 7);
+
+  select seats_left into left_now from public.departures where id = dep;
+  if left_now <> 12 then
+    raise exception 'seats_left is % after holding 2 seats', left_now;
+  end if;
+
+  insert into public.booking_passengers (booking_id, departure_id, seat_number, name, is_rider)
+  values (booking, dep, 6, 'Test rider', true);
   begin
-    insert into public.trip_offers (trip_id, driver_id, pickup_eta_s, pickup_distance_m, expires_at, outcome)
-    values (trip, driver, 120, 800, now() + interval '15 seconds', 'accepted');
-    raise exception 'A second accepted offer was allowed';
+    insert into public.bookings (
+      reference, rider_id, departure_id, held_until, bags, parcels, seat_count, fare_cents,
+      deposit_rate, commission_rate, deposit_cents, commission_cents, balance_cents,
+      idempotency_key
+    ) values (
+      'LG-TEST2', rider, dep, now() + interval '10 minutes', 0, 0, 1, 28000,
+      0.25, 0.10, 7000, 2800, 21000, 'test-2'
+    ) returning id into other;
+    insert into public.booking_passengers (booking_id, departure_id, seat_number, name, phone)
+    values (other, dep, 6, 'Someone else', '+264811000003');
+    raise exception 'A second passenger was allowed on seat 6';
   exception
     when unique_violation then null;
   end;
 
-  insert into public.zones (name, area) values (
-    'Test zone',
-    extensions.st_geomfromtext(
-      'MULTIPOLYGON(((17.0 -22.5, 17.2 -22.5, 17.2 -22.7, 17.0 -22.7, 17.0 -22.5)))', 4326
-    )
-  );
-  if not exists (
-    select from public.zones z, public.trips t
-    where t.id = trip and extensions.st_contains(z.area, t.pickup::extensions.geometry)
-  ) then
-    raise exception 'Pickup inside the test zone was not found by the zone check';
-  end if;
+  begin
+    update public.seats set state = 'held' where departure_id = dep and seat_number = 8;
+    raise exception 'A held seat without a booking was allowed';
+  exception
+    when check_violation then null;
+  end;
+
+  begin
+    update public.bookings set commission_cents = 20000 where id = booking;
+    raise exception 'Commission above the deposit was allowed';
+  exception
+    when check_violation then null;
+  end;
 
   -- Leave the database as it was.
-  delete from public.trip_offers where trip_id = trip;
-  delete from public.trips where id = trip;
-  delete from public.zones where name = 'Test zone';
-  delete from public.ride_types where id = ride_type;
-  delete from public.drivers where user_id = driver;
+  delete from public.booking_passengers where booking_id = booking;
+  update public.seats set state = 'free', booking_id = null, held_until = null where departure_id = dep;
+  delete from public.bookings where departure_id = dep;
+  delete from public.departures where id = dep;
+  delete from public.route_points where route_id = route;
+  delete from public.routes where id = route;
+  delete from public.vehicles where id = vehicle;
+  delete from public.drivers where user_id = owner;
+  delete from public.owners where user_id = owner;
   delete from public.riders where user_id = rider;
-  delete from public.users where id in (rider, driver);
-  delete from auth.users where id in (rider, driver);
+  delete from public.users where id in (rider, owner);
+  delete from auth.users where id in (rider, owner);
 end;
 $$;

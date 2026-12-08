@@ -15,6 +15,7 @@ function normaliseType(type: string): string {
     .replace(/\s+/g, "")
     .replace(/^(extensions|public)\./, "")
     .replace(/^charactervarying/, "varchar")
+    .replace(/^timewithouttimezone$/, "time")
     .replace(/"/g, "");
 }
 
