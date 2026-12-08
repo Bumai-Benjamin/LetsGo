@@ -27,6 +27,8 @@ export function RootNavigator() {
       </Stack.Protected>
       <Stack.Protected guard={signedIn && hasName} redirectTo={start}>
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="book" />
+        <Stack.Screen name="booking" />
         <Stack.Screen name="edit-name" />
         <Stack.Protected guard={__DEV__ || config.preview} redirectTo="/">
           <Stack.Screen name="ui-kit" />

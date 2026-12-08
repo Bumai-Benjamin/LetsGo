@@ -2,24 +2,30 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createClient, type AuthError } from "@supabase/supabase-js";
 import { AppState } from "react-native";
 import { config } from "./config";
-import { popularPlaces } from "./places";
+import type {
+  Booking,
+  BookingRequest,
+  BookingSettings,
+  DepartureDetail,
+  DepartureSearch,
+  SeatHold,
+  Town,
+} from "./booking-types";
+import { priceBooking } from "./pricing";
+import {
+  nearbyCounts,
+  sampleDeparture,
+  sampleDepartures,
+  sampleSettings,
+  sampleTowns,
+} from "./sample-trips";
 import { secureStorage } from "./secure-storage";
 import {
   ApiError,
-  type Place,
   type ProfileChanges,
   type SavedPlace,
   type UserProfile,
 } from "./types";
-
-export interface Trip {
-  id: string;
-  from: string;
-  to: string;
-  /** ISO time the trip started. */
-  at: string;
-  fare: string;
-}
 
 /** Everything the rider app asks of the outside world. */
 export interface Backend {
@@ -34,8 +40,32 @@ export interface Backend {
   getMe(): Promise<UserProfile | null>;
   updateMe(changes: ProfileChanges): Promise<UserProfile>;
   listSavedPlaces(): Promise<SavedPlace[]>;
-  listPopularPlaces(): Promise<Place[]>;
-  listTrips(): Promise<Trip[]>;
+
+  // Seat booking between towns
+  listTowns(): Promise<Town[]>;
+  getBookingSettings(): Promise<BookingSettings>;
+  /** Departures between two towns on a day (date as 2026-12-04). */
+  searchDepartures(
+    fromId: string,
+    toId: string,
+    date: string,
+  ): Promise<DepartureSearch>;
+  getDeparture(id: string): Promise<DepartureDetail>;
+  /** Holds seats while the rider pays (FR-R-35). Fails with SEAT_TAKEN if any is gone. */
+  holdSeats(
+    departureId: string,
+    seats: number[],
+    requestKey: string,
+  ): Promise<SeatHold>;
+  releaseHold(holdId: string): Promise<void>;
+  /** Tells the rider when a seat opens on a full departure (FR-R-27). */
+  alertWhenSeatOpens(departureId: string): Promise<void>;
+  /** Pays the deposit and books the held seats. */
+  book(request: BookingRequest, requestKey: string): Promise<Booking>;
+  listBookings(): Promise<Booking[]>;
+  getBooking(id: string): Promise<Booking>;
+  /** Cancels the rider's booking. The deposit isn't refunded (FR-R-39). */
+  cancelBooking(id: string): Promise<Booking>;
 }
 
 const NO_CONNECTION = "No connection. Check your signal and try again.";
@@ -85,9 +115,10 @@ function createLiveBackend(): Backend {
   });
 
   async function request<T>(
-    method: "GET" | "PATCH",
+    method: "GET" | "PATCH" | "POST" | "DELETE",
     path: string,
     body?: unknown,
+    requestKey?: string,
   ): Promise<T> {
     const { data } = await supabase.auth.getSession();
     const token = data.session?.access_token;
@@ -97,6 +128,7 @@ function createLiveBackend(): Backend {
     const headers: Record<string, string> = {
       Accept: "application/json",
       Authorization: `Bearer ${token}`,
+      ...(requestKey ? { "Idempotency-Key": requestKey } : {}),
     };
     const init: RequestInit =
       body === undefined
@@ -124,6 +156,7 @@ function createLiveBackend(): Backend {
         payload.message ?? "Something went wrong on our side. Try again soon.",
       );
     }
+    if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }
 
@@ -166,10 +199,39 @@ function createLiveBackend(): Backend {
       }
     },
     updateMe: (changes) => request<UserProfile>("PATCH", "/v1/me", changes),
-    // Saved places (LG-27) and trip history come with their API endpoints.
+    // Saved places (LG-27) come with their API endpoint.
     listSavedPlaces: async () => [],
-    listPopularPlaces: async () => popularPlaces,
-    listTrips: async () => [],
+    listTowns: () => request<Town[]>("GET", "/v1/towns"),
+    getBookingSettings: () =>
+      request<BookingSettings>("GET", "/v1/settings/booking"),
+    searchDepartures: (fromId, toId, date) =>
+      request<DepartureSearch>(
+        "GET",
+        `/v1/departures?from=${encodeURIComponent(fromId)}&to=${encodeURIComponent(toId)}&date=${date}`,
+      ),
+    getDeparture: (id) =>
+      request<DepartureDetail>(
+        "GET",
+        `/v1/departures/${encodeURIComponent(id)}`,
+      ),
+    holdSeats: (departureId, seats, requestKey) =>
+      request<SeatHold>(
+        "POST",
+        "/v1/holds",
+        { departureId, seats },
+        requestKey,
+      ),
+    releaseHold: (holdId) =>
+      request<void>("DELETE", `/v1/holds/${encodeURIComponent(holdId)}`),
+    alertWhenSeatOpens: (departureId) =>
+      request<void>("POST", "/v1/seat-alerts", { departureId }),
+    book: (bookingRequest, requestKey) =>
+      request<Booking>("POST", "/v1/bookings", bookingRequest, requestKey),
+    listBookings: () => request<Booking[]>("GET", "/v1/bookings"),
+    getBooking: (id) =>
+      request<Booking>("GET", `/v1/bookings/${encodeURIComponent(id)}`),
+    cancelBooking: (id) =>
+      request<Booking>("POST", `/v1/bookings/${encodeURIComponent(id)}/cancel`),
   };
 }
 
@@ -179,6 +241,33 @@ export const PREVIEW_CODE = "123456";
 interface PreviewState {
   phone: string | null;
   profile: UserProfile | null;
+  holds: SeatHold[];
+  bookings: Booking[];
+}
+
+/** Preview-only levers, so tests and reviews can show a delay or an owner's cancellation. */
+export interface PreviewBackend extends Backend {
+  /** Changes a booking as if the owner, driver or LetsGo had acted on it. */
+  adjustBooking(
+    id: string,
+    change: {
+      status?: Booking["status"];
+      delayMinutes?: number;
+      departsAt?: string;
+    },
+  ): Promise<void>;
+  /** Marks seats as taken by another rider. */
+  takeSeats(departureId: string, seats: number[]): void;
+}
+
+const REFERENCE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function newReference(): string {
+  let ref = "LG-";
+  for (let i = 0; i < 4; i += 1)
+    ref +=
+      REFERENCE_LETTERS[Math.floor(Math.random() * REFERENCE_LETTERS.length)];
+  return ref;
 }
 
 /**
@@ -187,9 +276,16 @@ interface PreviewState {
  */
 export function createPreviewBackend(
   pause = process.env.NODE_ENV === "test" ? 0 : 700,
-): Backend {
+): PreviewBackend {
   const KEY = "letsgo.preview";
-  let state: PreviewState = { phone: null, profile: null };
+  let state: PreviewState = {
+    phone: null,
+    profile: null,
+    holds: [],
+    bookings: [],
+  };
+  /** Seats other riders took during this session. */
+  const takenByOthers = new Map<string, number[]>();
   const listeners = new Set<() => void>();
   const wait = () =>
     pause > 0
@@ -200,7 +296,12 @@ export function createPreviewBackend(
   return {
     async restoreSession() {
       const raw = await AsyncStorage.getItem(KEY);
-      if (raw) state = JSON.parse(raw) as PreviewState;
+      if (raw)
+        state = {
+          holds: [],
+          bookings: [],
+          ...(JSON.parse(raw) as Partial<PreviewState>),
+        } as PreviewState;
       return state.phone;
     },
     async sendCode() {
@@ -215,9 +316,12 @@ export function createPreviewBackend(
           "That code is wrong. In preview mode, use 123456.",
         );
       }
+      const sameRider = state.profile?.phone === phone;
       state = {
         phone,
-        profile: state.profile?.phone === phone ? state.profile : null,
+        profile: sameRider ? state.profile : null,
+        holds: sameRider ? state.holds : [],
+        bookings: sameRider ? state.bookings : [],
       };
       await save();
     },
@@ -266,15 +370,208 @@ export function createPreviewBackend(
       await wait();
       return [];
     },
-    async listPopularPlaces() {
+    async listTowns() {
       await wait();
-      return popularPlaces;
+      return sampleTowns;
     },
-    async listTrips() {
+    async getBookingSettings() {
       await wait();
-      return [];
+      return sampleSettings;
+    },
+    async searchDepartures(fromId, toId, date) {
+      await wait();
+      const cutoff = Date.now() + 30 * 60_000;
+      return {
+        date,
+        departures: sampleDepartures(fromId, toId, date)
+          .filter((d) => new Date(d.departsAt).getTime() > cutoff)
+          .map(withLiveSeats),
+        nearby: nearbyCounts(fromId, toId, date),
+      };
+    },
+    async getDeparture(id) {
+      await wait();
+      return departureOrThrow(id);
+    },
+    async holdSeats(departureId, seats, requestKey) {
+      await wait();
+      const existing = state.holds.find((h) => h.id === requestKey);
+      if (existing) return existing;
+      const departure = departureOrThrow(departureId);
+      const gone = seats.filter((seat) => departure.takenSeats.includes(seat));
+      if (gone.length > 0) {
+        throw Object.assign(
+          new ApiError(
+            409,
+            "SEAT_TAKEN",
+            `${gone.length === 1 ? "Seat" : "Seats"} ${gone.join(" and ")} ${gone.length === 1 ? "was" : "were"} just taken.`,
+          ),
+          { seats: gone },
+        );
+      }
+      const hold: SeatHold = {
+        id: requestKey,
+        departureId,
+        seats: [...seats].sort((a, b) => a - b),
+        heldUntil: new Date(
+          Date.now() + sampleSettings.holdMinutes * 60_000,
+        ).toISOString(),
+      };
+      state.holds = [
+        ...state.holds.filter((h) => h.departureId !== departureId),
+        hold,
+      ];
+      await save();
+      return hold;
+    },
+    async releaseHold(holdId) {
+      state.holds = state.holds.filter((h) => h.id !== holdId);
+      await save();
+    },
+    async alertWhenSeatOpens() {
+      await wait();
+    },
+    async book(bookingRequest, requestKey) {
+      await wait();
+      const done = state.bookings.find((b) => b.id === requestKey);
+      if (done) return done;
+      const hold = state.holds.find((h) => h.id === bookingRequest.holdId);
+      if (!hold || new Date(hold.heldUntil).getTime() < Date.now()) {
+        throw new ApiError(
+          409,
+          "HOLD_EXPIRED",
+          `Your seats were let go after ${sampleSettings.holdMinutes} minutes. Pick them again.`,
+        );
+      }
+      const departure = departureOrThrow(hold.departureId);
+      const price = priceBooking(sampleSettings, {
+        seatPriceCents: departure.seatPriceCents,
+        seats: hold.seats.length,
+        pickup: bookingRequest.pickup.type,
+        dropoff: bookingRequest.dropoff.type,
+        bags: bookingRequest.bags,
+        parcels: bookingRequest.parcels,
+      });
+      const reference = newReference();
+      const booking: Booking = {
+        id: requestKey,
+        reference,
+        status: "booked",
+        departure,
+        seats: hold.seats,
+        passengers: bookingRequest.passengers,
+        pickup: bookingRequest.pickup,
+        dropoff: bookingRequest.dropoff,
+        bags: bookingRequest.bags,
+        parcels: bookingRequest.parcels,
+        ...(bookingRequest.largeItems
+          ? { largeItems: bookingRequest.largeItems }
+          : {}),
+        price,
+        cardLast4: "4242",
+        bookedAt: new Date().toISOString(),
+        ticketCode: `LETSGO1|${reference}|${hold.seats.join(",")}|${departure.id}`,
+      };
+      state.holds = state.holds.filter((h) => h.id !== hold.id);
+      state.bookings = [...state.bookings, booking];
+      await save();
+      return booking;
+    },
+    async listBookings() {
+      await wait();
+      return [...state.bookings].sort((a, b) =>
+        a.departure.departsAt.localeCompare(b.departure.departsAt),
+      );
+    },
+    async getBooking(id) {
+      await wait();
+      return bookingOrThrow(id);
+    },
+    async cancelBooking(id) {
+      await wait();
+      const booking = bookingOrThrow(id);
+      if (booking.status !== "booked") {
+        throw new ApiError(
+          409,
+          "NOT_CANCELLABLE",
+          "This booking can't be cancelled any more.",
+        );
+      }
+      const cancelled: Booking = { ...booking, status: "cancelled" };
+      state.bookings = state.bookings.map((b) => (b.id === id ? cancelled : b));
+      await save();
+      return cancelled;
+    },
+    async adjustBooking(id, change) {
+      const booking = bookingOrThrow(id);
+      const departure = {
+        ...booking.departure,
+        ...(change.delayMinutes !== undefined
+          ? { delayMinutes: change.delayMinutes }
+          : {}),
+        ...(change.departsAt ? { departsAt: change.departsAt } : {}),
+      };
+      const updated: Booking = {
+        ...booking,
+        departure,
+        ...(change.status ? { status: change.status } : {}),
+      };
+      state.bookings = state.bookings.map((b) => (b.id === id ? updated : b));
+      await save();
+    },
+    takeSeats(departureId, seats) {
+      takenByOthers.set(departureId, [
+        ...(takenByOthers.get(departureId) ?? []),
+        ...seats,
+      ]);
     },
   };
+
+  /** A departure with seats taken by this rider's holds and bookings, and other riders. */
+  function withLiveSeats<T extends DepartureDetail>(departure: T): T {
+    const mine = [
+      ...state.holds
+        .filter((h) => h.departureId === departure.id)
+        .flatMap((h) => h.seats),
+      ...state.bookings
+        .filter((b) => b.departure.id === departure.id && b.status === "booked")
+        .flatMap((b) => b.seats),
+    ];
+    const taken = [
+      ...new Set([
+        ...departure.takenSeats,
+        ...(takenByOthers.get(departure.id) ?? []),
+        ...mine,
+      ]),
+    ];
+    return {
+      ...departure,
+      takenSeats: taken,
+      seatsLeft: departure.seatCount - taken.length,
+    };
+  }
+
+  function departureOrThrow(id: string): DepartureDetail {
+    const departure = sampleDeparture(id);
+    if (!departure)
+      throw new ApiError(
+        404,
+        "DEPARTURE_NOT_FOUND",
+        "This trip isn't available any more.",
+      );
+    return withLiveSeats(departure);
+  }
+
+  function bookingOrThrow(id: string): Booking {
+    const booking = state.bookings.find((b) => b.id === id);
+    if (!booking)
+      throw new ApiError(
+        404,
+        "BOOKING_NOT_FOUND",
+        "We couldn't find that booking.",
+      );
+    return booking;
+  }
 }
 
 let instance: Backend | null = null;

@@ -9,4 +9,3 @@ export * from "./components/rows";
 export * from "./components/feedback";
 export * from "./components/dialog";
 export * from "./components/dock";
-export * from "./components/ride";

@@ -62,7 +62,7 @@ export const palettes: Record<ColorScheme, Palette> = {
     surface: "#FFFFFF",
     raised: "#F7F8FA",
     mist: "#E4EAF2",
-    line: "#DDE3EB",
+    line: "#E2E7EE",
     text: "#1E2B3C",
     textMuted: "#5A6779",
     accent: "#FFC21C",
@@ -137,32 +137,55 @@ export const radius = {
 /** Smallest tap target on iOS and Android. Everything you can tap is at least this big. */
 export const minTouch = 44;
 
-/** Plus Jakarta Sans, one family name per weight (loaded by each app). */
+/**
+ * Inter for text and Inter Tight for headings, one family name per weight (loaded by
+ * each app). Weights follow the polished designs: 700 for headings and buttons, 600 for
+ * labels, 500 for body and muted text.
+ */
 export const fonts = {
-  regular: "PlusJakartaSans_400Regular",
-  medium: "PlusJakartaSans_500Medium",
-  semibold: "PlusJakartaSans_600SemiBold",
-  bold: "PlusJakartaSans_700Bold",
-  extrabold: "PlusJakartaSans_800ExtraBold",
+  regular: "Inter_400Regular",
+  medium: "Inter_500Medium",
+  semibold: "Inter_600SemiBold",
+  bold: "Inter_700Bold",
+  display: "InterTight_700Bold",
+  displayMedium: "InterTight_600SemiBold",
 } as const;
 
 export const typeScale = {
   display: {
     fontSize: 28,
     lineHeight: 34,
-    fontFamily: fonts.extrabold,
-    letterSpacing: -0.6,
+    fontFamily: fonts.display,
+    letterSpacing: -0.7,
   },
-  title: { fontSize: 20, lineHeight: 26, fontFamily: fonts.bold },
-  subtitle: { fontSize: 16, lineHeight: 22, fontFamily: fonts.bold },
-  body: { fontSize: 16, lineHeight: 24, fontFamily: fonts.medium },
-  label: { fontSize: 14, lineHeight: 20, fontFamily: fonts.bold },
-  caption: { fontSize: 13, lineHeight: 18, fontFamily: fonts.semibold },
-  overline: {
-    fontSize: 13,
-    lineHeight: 18,
+  title: {
+    fontSize: 20,
+    lineHeight: 26,
+    fontFamily: fonts.display,
+    letterSpacing: -0.3,
+  },
+  subtitle: {
+    fontSize: 16,
+    lineHeight: 22,
     fontFamily: fonts.bold,
-    letterSpacing: 1,
+    letterSpacing: -0.16,
+  },
+  body: {
+    fontSize: 16,
+    lineHeight: 24,
+    fontFamily: fonts.medium,
+    letterSpacing: -0.16,
+  },
+  label: { fontSize: 14, lineHeight: 20, fontFamily: fonts.semibold },
+  caption: { fontSize: 13, lineHeight: 18, fontFamily: fonts.medium },
+  overline: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: fonts.bold,
+    letterSpacing: 0.8,
   },
 } as const;
+/** The solar yellow gradient on main buttons and highlights, top to bottom. */
+export const accentGradient = ["#FFCD3C", "#FFB905"] as const;
+
 export type TextVariant = keyof typeof typeScale;

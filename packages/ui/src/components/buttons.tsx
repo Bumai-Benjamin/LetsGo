@@ -1,3 +1,4 @@
+import { LinearGradient } from "expo-linear-gradient";
 import type { ComponentType } from "react";
 import {
   ActivityIndicator,
@@ -8,7 +9,7 @@ import {
 } from "react-native";
 import { checkButtonLabel } from "../standards";
 import { useTheme } from "../theme";
-import { minTouch, radius, space } from "../tokens";
+import { accentGradient, minTouch, radius, space } from "../tokens";
 import { Text } from "./layout";
 
 /** Any icon component that takes a colour and size, such as the lucide-react-native icons. */
@@ -81,12 +82,29 @@ export function Button({
           justifyContent: "center",
           gap: space.sm,
           alignSelf: block ? "stretch" : "auto",
+          overflow: "hidden",
           opacity: disabled && !loading ? 0.45 : pressed ? 0.85 : 1,
           transform: [{ scale: pressed && !inactive ? 0.98 : 1 }],
         },
+        variant === "primary" && !inactive
+          ? {
+              shadowColor: "#E8A000",
+              shadowOpacity: 0.28,
+              shadowRadius: 12,
+              shadowOffset: { width: 0, height: 6 },
+              elevation: 3,
+            }
+          : null,
         style,
       ]}
     >
+      {variant === "primary" ? (
+        <LinearGradient
+          colors={accentGradient}
+          pointerEvents="none"
+          style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+        />
+      ) : null}
       {loading ? (
         <ActivityIndicator
           color={look.fg}

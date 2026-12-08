@@ -7,7 +7,6 @@ import {
   IconButton,
   ListRow,
   OfflineBanner,
-  RideOption,
   Row,
   RowGroup,
   Screen,
@@ -18,7 +17,6 @@ import {
   Text,
   TextField,
   useToast,
-  type RideType,
 } from "@letsgo/ui";
 import { useRouter } from "expo-router";
 import {
@@ -32,6 +30,9 @@ import {
 } from "lucide-react-native";
 import { useState, type ReactNode } from "react";
 import { View } from "react-native";
+import { DepartureCard } from "../components/booking/cards";
+import { addDays, dayKey, formatTime } from "../lib/dates";
+import { sampleDepartures, sampleSettings } from "../lib/sample-trips";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -44,33 +45,22 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-const rides: { type: RideType; name: string; detail: string; price: string }[] =
-  [
-    {
-      type: "go",
-      name: "Go",
-      detail: "4 seats · pickup in 3 min",
-      price: "N$ 45",
-    },
-    {
-      type: "xl",
-      name: "XL",
-      detail: "6 seats · pickup in 6 min",
-      price: "N$ 70",
-    },
-    {
-      type: "comfort",
-      name: "Comfort",
-      detail: "4 seats · pickup in 5 min",
-      price: "N$ 60",
-    },
-  ];
+/** The next day with trips on the sample route (there are none on Sundays). */
+function sampleDay(): string {
+  for (let ahead = 1; ahead < 8; ahead++) {
+    const day = addDays(dayKey(), ahead);
+    if (sampleDepartures("windhoek", "swakopmund", day).length > 0) return day;
+  }
+  return dayKey();
+}
 
 /** Every shared component on one page, for checking the look in light and dark. */
 export default function UiKitScreen() {
   const router = useRouter();
   const toast = useToast();
-  const [ride, setRide] = useState<RideType>("go");
+  const [departures] = useState(() =>
+    sampleDepartures("windhoek", "swakopmund", sampleDay()),
+  );
   const [notifications, setNotifications] = useState(true);
   const [payment, setPayment] = useState<"cash" | "card">("cash");
   const [dialog, setDialog] = useState(false);
@@ -88,24 +78,15 @@ export default function UiKitScreen() {
         </Text>
       </Row>
 
-      <Section title="Ride options">
-        <View accessibilityRole="radiogroup" style={{ gap: 8 }}>
-          {rides.map((option) => (
-            <RideOption
-              key={option.type}
-              {...option}
-              selected={ride === option.type}
-              onPress={() => setRide(option.type)}
-            />
-          ))}
-        </View>
-        <Button
-          label="Request"
-          onPress={() =>
-            toast(`${rides.find((r) => r.type === ride)?.name} requested`)
-          }
-          block
-        />
+      <Section title="Departures">
+        {departures.map((d) => (
+          <DepartureCard
+            key={d.id}
+            departure={d}
+            doorFeeCents={sampleSettings.doorToDoorCents}
+            onPress={() => toast(`${formatTime(d.departsAt)} picked`)}
+          />
+        ))}
       </Section>
 
       <Section title="Buttons">
@@ -127,7 +108,7 @@ export default function UiKitScreen() {
             onPress={() => undefined}
           />
           <Button
-            label="Cancel ride"
+            label="Cancel booking"
             variant="ghost"
             size="medium"
             onPress={() => undefined}
@@ -209,8 +190,8 @@ export default function UiKitScreen() {
         <EmptyState
           icon={Car}
           title="No trips yet"
-          message="Your rides will show here."
-          action={{ label: "Book ride", onPress: () => undefined }}
+          message="Book a seat between towns and it shows here."
+          action={{ label: "Book seat", onPress: () => undefined }}
         />
         <ErrorState
           message="Check your connection and try again."
