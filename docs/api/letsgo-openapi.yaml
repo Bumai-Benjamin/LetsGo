@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: LetsGo API
-  version: 0.2.0
+  version: 0.3.0
   description: 'REST API for the LetsGo rider app, driver app, admin dashboard and trip-share page.
 
 
@@ -18,6 +18,10 @@ info:
     - Schedules, payment methods, contract accounts, invoices, payouts, trip sharing, trip chat and reports are marked Later
     in the SRS: they are kept in this contract but are built in the first update after launch.
 
+    - Seat booking (towns, departures, holds, bookings) is the launch feature. The in-town ride endpoints (quotes,
+    trips, driver offers) are kept for the in-town update after launch (LG-105).
+
+
     - Domain names are placeholders until decided (SDD open question).'
 servers:
 - url: https://api.letsgo.example/v1
@@ -30,6 +34,8 @@ security:
 - userAuth: []
 tags:
 - name: Auth
+- name: Seat booking
+  description: Intercity seats on fixed departures between towns (launch feature).
 - name: Account
 - name: Places
 - name: Rider trips
@@ -56,6 +62,299 @@ tags:
 - name: Webhooks
 - name: Health
 paths:
+  /towns:
+    get:
+      operationId: listTowns
+      summary: List the towns LetsGo runs between
+      tags:
+      - Seat booking
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Town'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /settings/booking:
+    get:
+      operationId: getBookingSettings
+      summary: Get the deposit rate, seat hold time and fees riders see
+      tags:
+      - Seat booking
+      security: []
+      description: Set by LetsGo staff in the admin dashboard. The app uses these to show prices; the server always works the
+        price out again when a booking is made.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingSettings'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /departures:
+    get:
+      operationId: searchDepartures
+      summary: Find departures between two towns on a day
+      tags:
+      - Seat booking
+      security: []
+      description: Returns departures still on sale (sales close 30 minutes before departure), including full ones so the
+        rider can ask to hear when a seat opens. nearby counts departures on the days around the one searched.
+      parameters:
+      - name: from
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Town id
+      - name: to
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Town id
+      - name: date
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+        description: Day in Namibian time (Africa/Windhoek)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepartureSearch'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /departures/{departureId}:
+    get:
+      operationId: getDeparture
+      summary: Get one departure with its stops and live seat map
+      tags:
+      - Seat booking
+      security: []
+      parameters:
+      - name: departureId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DepartureDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /holds:
+    post:
+      operationId: holdSeats
+      summary: Hold seats while the rider books
+      tags:
+      - Seat booking
+      description: Holds the seats for the hold time in the booking settings (10 minutes to start with). A rider has at most
+        one hold; making a new one lets the old one go. If any seat is already held or booked, nothing is held and the
+        answer is 409 SEAT_TAKEN with the seats that went.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HoldRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeatHold'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: SEAT_TAKEN (some seats went) or SALES_CLOSED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeatTakenError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /holds/{holdId}:
+    delete:
+      operationId: releaseHold
+      summary: Let held seats go
+      tags:
+      - Seat booking
+      parameters:
+      - name: holdId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Released, or already gone
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /seat-alerts:
+    post:
+      operationId: createSeatAlert
+      summary: Tell the rider when a seat opens on a full departure
+      tags:
+      - Seat booking
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - departureId
+              properties:
+                departureId:
+                  type: string
+      responses:
+        '204':
+          description: Saved; a push notification follows if a seat opens before sales close
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /bookings:
+    post:
+      operationId: createBooking
+      summary: Book held seats and pay the deposit
+      tags:
+      - Seat booking
+      description: Charges the deposit (a share of the seat fares) to the rider's card and turns the hold into a booking.
+        Door to door, extra bags and parcels are not part of the deposit; they are paid with the rest at boarding. The
+        server prices the booking itself from the booking settings. 409 HOLD_EXPIRED if the hold has run out.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          description: The card payment was declined
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    get:
+      operationId: listMyBookings
+      summary: List the rider's bookings, soonest departure first
+      tags:
+      - Seat booking
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Booking'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /bookings/{bookingId}:
+    get:
+      operationId: getBooking
+      summary: Get one booking
+      tags:
+      - Seat booking
+      parameters:
+      - name: bookingId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /bookings/{bookingId}/cancel:
+    post:
+      operationId: cancelBooking
+      summary: Cancel a booking
+      tags:
+      - Seat booking
+      description: The deposit is not refunded and nothing more is charged; the seats go back on sale. 409 if the departure
+        has already left.
+      parameters:
+      - name: bookingId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /auth/otp/request:
     post:
       operationId: requestOtp
@@ -4549,6 +4848,417 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    Town:
+      type: object
+      required:
+      - id
+      - name
+      - region
+      properties:
+        id:
+          type: string
+          example: swakopmund
+        name:
+          type: string
+          example: Swakopmund
+        region:
+          type: string
+          example: Erongo
+        tripsThisWeek:
+          type: integer
+          description: Departures from Windhoek this week
+        fromPriceCents:
+          type: integer
+          description: Lowest seat price from Windhoek
+    BookingSettings:
+      type: object
+      required:
+      - depositRate
+      - holdMinutes
+      - doorToDoorCents
+      - bagsIncludedPerSeat
+      - extraBagCents
+      - parcelCents
+      properties:
+        depositRate:
+          type: number
+          example: 0.25
+          description: Share of the seat fares paid by card when booking
+        holdMinutes:
+          type: integer
+          example: 10
+        doorToDoorCents:
+          type: integer
+          example: 5000
+          description: Per end (pickup or drop-off)
+        bagsIncludedPerSeat:
+          type: integer
+          example: 1
+        extraBagCents:
+          type: integer
+          example: 3000
+        parcelCents:
+          type: integer
+          example: 3000
+    DepartureSummary:
+      type: object
+      required:
+      - id
+      - from
+      - to
+      - departsAt
+      - arrivesAt
+      - seatPriceCents
+      - seatCount
+      - seatsLeft
+      - vehicle
+      - driver
+      - pickupPoint
+      - dropoffPoint
+      - doorToDoor
+      - delayMinutes
+      properties:
+        id:
+          type: string
+        from:
+          $ref: '#/components/schemas/Town'
+        to:
+          $ref: '#/components/schemas/Town'
+        departsAt:
+          type: string
+          format: date-time
+        arrivesAt:
+          type: string
+          format: date-time
+        seatPriceCents:
+          type: integer
+          example: 28000
+        seatCount:
+          type: integer
+        seatsLeft:
+          type: integer
+        vehicle:
+          type: object
+          required:
+          - make
+          - model
+          - kind
+          - plate
+          - seatLayout
+          properties:
+            make:
+              type: string
+            model:
+              type: string
+            kind:
+              type: string
+              enum:
+              - sedan
+              - hatchback
+              - minibus
+              - bus
+            plate:
+              type: string
+            seatLayout:
+              type: string
+              example: quantum_14
+        driver:
+          type: object
+          required:
+          - name
+          - initials
+          - rating
+          - trips
+          properties:
+            name:
+              type: string
+              example: Petrus N.
+            initials:
+              type: string
+            rating:
+              type: number
+            trips:
+              type: integer
+        pickupPoint:
+          type: string
+        dropoffPoint:
+          type: string
+        doorToDoor:
+          type: boolean
+          description: Whether riders may choose door to door
+        delayMinutes:
+          type: integer
+          description: How late the driver says the departure is running
+    DepartureDetail:
+      allOf:
+      - $ref: '#/components/schemas/DepartureSummary'
+      - type: object
+        required:
+        - stops
+        - seatMap
+        - takenSeats
+        - features
+        properties:
+          stops:
+            type: array
+            items:
+              type: object
+              required:
+              - name
+              - at
+              - waitMinutes
+              properties:
+                name:
+                  type: string
+                at:
+                  type: string
+                  format: date-time
+                waitMinutes:
+                  type: integer
+          seatMap:
+            type: array
+            description: Rows from the front. A number is a seat, D the driver, A the aisle and null an empty space.
+            items:
+              type: array
+              items:
+                oneOf:
+                - type: integer
+                - type: string
+                  enum:
+                  - D
+                  - A
+                - type: 'null'
+          takenSeats:
+            type: array
+            items:
+              type: integer
+            description: Held, booked or kept off sale by the owner
+          features:
+            type: array
+            items:
+              type: string
+    DepartureSearch:
+      type: object
+      required:
+      - date
+      - departures
+      - nearby
+      properties:
+        date:
+          type: string
+          format: date
+        departures:
+          type: array
+          items:
+            $ref: '#/components/schemas/DepartureSummary'
+        nearby:
+          type: array
+          items:
+            type: object
+            required:
+            - date
+            - count
+            properties:
+              date:
+                type: string
+                format: date
+              count:
+                type: integer
+    HoldRequest:
+      type: object
+      required:
+      - departureId
+      - seats
+      properties:
+        departureId:
+          type: string
+        seats:
+          type: array
+          minItems: 1
+          items:
+            type: integer
+    SeatHold:
+      type: object
+      required:
+      - id
+      - departureId
+      - seats
+      - heldUntil
+      properties:
+        id:
+          type: string
+        departureId:
+          type: string
+        seats:
+          type: array
+          items:
+            type: integer
+        heldUntil:
+          type: string
+          format: date-time
+    SeatTakenError:
+      allOf:
+      - $ref: '#/components/schemas/Error'
+      - type: object
+        properties:
+          seats:
+            type: array
+            items:
+              type: integer
+            description: The seats someone else got first
+    StopChoice:
+      oneOf:
+      - type: object
+        required:
+        - type
+        properties:
+          type:
+            const: point
+      - type: object
+        required:
+        - type
+        - address
+        properties:
+          type:
+            const: door
+          address:
+            type: string
+            minLength: 5
+    Passenger:
+      type: object
+      required:
+      - seat
+      - name
+      - isRider
+      properties:
+        seat:
+          type: integer
+        name:
+          type: string
+        phone:
+          type: string
+          description: E.164; required for everyone but the rider
+        isRider:
+          type: boolean
+    BookingRequest:
+      type: object
+      required:
+      - holdId
+      - pickup
+      - dropoff
+      - bags
+      - parcels
+      - passengers
+      properties:
+        holdId:
+          type: string
+        pickup:
+          $ref: '#/components/schemas/StopChoice'
+        dropoff:
+          $ref: '#/components/schemas/StopChoice'
+        bags:
+          type: integer
+          minimum: 0
+        parcels:
+          type: integer
+          minimum: 0
+        largeItems:
+          type: string
+        passengers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Passenger'
+    BookingPrice:
+      type: object
+      required:
+      - fareCents
+      - doorFeeCents
+      - extraFeeCents
+      - totalCents
+      - depositCents
+      - balanceCents
+      - extraBags
+      properties:
+        fareCents:
+          type: integer
+        doorFeeCents:
+          type: integer
+        extraFeeCents:
+          type: integer
+          description: Extra bags and parcels
+        totalCents:
+          type: integer
+        depositCents:
+          type: integer
+          description: Paid by card when booking; not refunded if the rider cancels
+        balanceCents:
+          type: integer
+          description: Paid in cash at boarding
+        extraBags:
+          type: integer
+    Booking:
+      type: object
+      required:
+      - id
+      - reference
+      - status
+      - departure
+      - seats
+      - passengers
+      - pickup
+      - dropoff
+      - bags
+      - parcels
+      - price
+      - cardLast4
+      - bookedAt
+      - ticketCode
+      properties:
+        id:
+          type: string
+        reference:
+          type: string
+          example: LG-7KQ2
+        status:
+          type: string
+          enum:
+          - booked
+          - boarded
+          - completed
+          - cancelled
+          - no_show
+          - refunded
+          description: refunded means the owner or LetsGo cancelled the departure and the deposit went back
+        departure:
+          $ref: '#/components/schemas/DepartureDetail'
+        seats:
+          type: array
+          items:
+            type: integer
+        passengers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Passenger'
+        pickup:
+          $ref: '#/components/schemas/StopChoice'
+        dropoff:
+          $ref: '#/components/schemas/StopChoice'
+        bags:
+          type: integer
+        parcels:
+          type: integer
+        largeItems:
+          type: string
+        price:
+          $ref: '#/components/schemas/BookingPrice'
+        cardLast4:
+          type: string
+        bookedAt:
+          type: string
+          format: date-time
+        ticketCode:
+          type: string
+          description: Shown as a QR code; the driver app checks it at boarding without signal
     Error:
       type: object
       properties:

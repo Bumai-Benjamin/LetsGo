@@ -149,12 +149,17 @@ function createLiveBackend(): Backend {
       const payload = (await response.json().catch(() => ({}))) as {
         code?: string;
         message?: string;
+        seats?: number[];
       };
-      throw new ApiError(
+      const error = new ApiError(
         response.status,
         payload.code ?? `HTTP_${response.status}`,
         payload.message ?? "Something went wrong on our side. Try again soon.",
       );
+      // SEAT_TAKEN names the seats someone else got first (SeatTakenError in the API spec).
+      throw Array.isArray(payload.seats)
+        ? Object.assign(error, { seats: payload.seats })
+        : error;
     }
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
