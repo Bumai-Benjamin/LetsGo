@@ -1,0 +1,482 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderRouter,
+  screen,
+} from "expo-router/testing-library";
+import { AppProviders } from "../components/app-providers";
+import { RootNavigator } from "../components/root-navigator";
+import {
+  createPreviewBackend,
+  setBackend,
+  type PreviewBackend,
+} from "../lib/backend";
+import { addDays, dayKey, fromDayKey } from "../lib/dates";
+import { ApiError } from "../lib/types";
+import { useOutbox } from "../lib/outbox";
+import { usePreferences } from "../lib/preferences";
+import { saveName, useLocalProfile } from "../lib/profile";
+import { queryClient } from "../lib/query";
+import { resetSessionForTests, startSession } from "../lib/session";
+import { flushNow } from "../lib/sync";
+
+const PHONE = "+264812345678";
+
+/** The real screens, with a root layout that skips font loading and the splash screen. */
+function TestRoot() {
+  return (
+    <AppProviders>
+      <RootNavigator />
+    </AppProviders>
+  );
+}
+
+const app = { appDir: "src/app", overrides: { _layout: TestRoot } };
+
+let backend: PreviewBackend;
+
+/** Starts the app on Home's URL. Signed out unless a name is given; `adjust` can change the backend first. */
+async function freshApp({
+  signedInAs,
+  adjust,
+}: {
+  signedInAs?: string;
+  adjust?: (backend: PreviewBackend) => void | Promise<void>;
+} = {}) {
+  backend = createPreviewBackend(0);
+  if (signedInAs) {
+    await backend.verifyCode(PHONE, "123456");
+    await backend.updateMe({ firstName: signedInAs });
+  }
+  await adjust?.(backend);
+  setBackend(backend);
+  await startSession();
+  return renderRouter(app, { initialUrl: "/" });
+}
+
+afterEach(async () => {
+  await cleanup();
+  jest.useRealTimers();
+});
+
+beforeEach(async () => {
+  await AsyncStorage.clear();
+  resetSessionForTests();
+  useLocalProfile.setState({ firstName: null, lastName: null });
+  useOutbox.setState({ jobs: [] });
+  usePreferences.setState({ appearance: "system" });
+  queryClient.clear();
+  // No retries, and no clean-up timers that would keep Jest running after the tests.
+  queryClient.setDefaultOptions({
+    queries: { retry: false, networkMode: "always", gcTime: Infinity },
+  });
+});
+
+describe("signing in", () => {
+  it("takes a new rider from phone number to Home", async () => {
+    await freshApp();
+    expect(await screen.findByText("Your phone number")).toBeTruthy();
+
+    await fireEvent.changeText(screen.getByTestId("phone"), "0812345678");
+    await fireEvent.press(screen.getByRole("button", { name: "Send code" }));
+    expect(await screen.findByText("Enter the code")).toBeTruthy();
+    expect(screen.getByText("Sent by SMS to +264 81 234 5678.")).toBeTruthy();
+
+    await fireEvent.changeText(screen.getByTestId("code"), "123456");
+    expect(await screen.findByText("What's your name?")).toBeTruthy();
+
+    await fireEvent.changeText(screen.getByTestId("first-name"), "Ndapewa");
+    await fireEvent.press(screen.getByRole("button", { name: "Save name" }));
+    expect(await screen.findByText("Where to next?")).toBeTruthy();
+
+    // Saved on the phone first, then sent to the server.
+    await act(() => flushNow());
+    expect(useOutbox.getState().jobs).toEqual([]);
+    expect((await backend.getMe())?.firstName).toBe("Ndapewa");
+  });
+
+  it("says what's wrong with the number, under the field", async () => {
+    await freshApp();
+    await fireEvent.changeText(
+      await screen.findByTestId("phone"),
+      "61 234 5678",
+    );
+    await fireEvent.press(screen.getByRole("button", { name: "Send code" }));
+    expect(screen.getByTestId("phone-error")).toHaveTextContent(
+      "Enter a mobile number, like 81 234 5678",
+    );
+  });
+
+  it("explains a wrong code and lets the rider try again", async () => {
+    await freshApp();
+    await fireEvent.changeText(
+      await screen.findByTestId("phone"),
+      "81 234 5678",
+    );
+    await fireEvent.press(screen.getByRole("button", { name: "Send code" }));
+    await fireEvent.changeText(await screen.findByTestId("code"), "000000");
+    expect(await screen.findByTestId("code-error")).toHaveTextContent(
+      "That code is wrong. In preview mode, use 123456.",
+    );
+  });
+
+  it("asks for the first name before saving", async () => {
+    await freshApp();
+    await fireEvent.changeText(
+      await screen.findByTestId("phone"),
+      "81 234 5678",
+    );
+    await fireEvent.press(screen.getByRole("button", { name: "Send code" }));
+    await fireEvent.changeText(await screen.findByTestId("code"), "123456");
+    await fireEvent.press(
+      await screen.findByRole("button", { name: "Save name" }),
+    );
+    expect(screen.getByTestId("first-name-error")).toHaveTextContent(
+      "Enter your first name",
+    );
+  });
+
+  it("takes a returning rider straight to Home, even after a reinstall", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    expect(await screen.findByText("Where to next?")).toBeTruthy();
+    expect(useLocalProfile.getState().firstName).toBe("Ndapewa");
+  });
+});
+
+/** Tomorrow, or the day after when tomorrow is a Sunday (the sample routes don't run on Sundays). */
+function travelDay(): string {
+  const tomorrow = addDays(dayKey(), 1);
+  return fromDayKey(tomorrow).getDay() === 0 ? addDays(tomorrow, 1) : tomorrow;
+}
+
+/** Home → Windhoek to Swakopmund → the 07:00 Quantum → seats 6 and 7. Leaves the rider on Choose seats. */
+async function pickSeats() {
+  await fireEvent.press(await screen.findByTestId("where-to"));
+  await fireEvent.press(await screen.findByTestId("town-swakopmund"));
+  await fireEvent.press(await screen.findByTestId(`quick-${travelDay()}`));
+  await fireEvent.press(screen.getByTestId("find-trips"));
+  await fireEvent.press(await screen.findByTestId("departure-07:00"));
+  // The button is there, disabled, while the trip loads.
+  await screen.findByText("Petrus N.");
+  await fireEvent.press(screen.getByRole("button", { name: "Choose seats" }));
+  await fireEvent.press(await screen.findByTestId("seat-6"));
+  await fireEvent.press(screen.getByTestId("seat-7"));
+}
+
+/** From Choose seats to Review and pay, with 1 bag and a second passenger on seat 7. */
+async function fillDetails() {
+  await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByText("Pickup and drop-off")).toBeTruthy();
+  await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByText("Bags and parcels")).toBeTruthy();
+  await fireEvent.press(screen.getByTestId("bags-1"));
+  await fireEvent.press(screen.getByTestId("parcels-0"));
+  await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByText("Who's travelling?")).toBeTruthy();
+  await fireEvent.changeText(
+    screen.getByTestId("name-7"),
+    "Selma Nghipandulwa",
+  );
+  await fireEvent.changeText(screen.getByTestId("phone-7"), "81 765 4321");
+  await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByText("Review and pay")).toBeTruthy();
+}
+
+/** Books seats 6 and 7 and lands on "You're booked". */
+async function bookTrip() {
+  await pickSeats();
+  await fillDetails();
+  await fireEvent.press(screen.getByTestId("pay"));
+  expect(await screen.findByText("You're booked")).toBeTruthy();
+}
+
+describe("Home", () => {
+  it("greets the rider and shows an empty next-trip tile", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    expect(await screen.findByText("Where to next?")).toBeTruthy();
+    expect(await screen.findByTestId("next-trip-empty")).toBeTruthy();
+  });
+
+  it("shows popular towns once they load", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    expect(await screen.findByTestId("popular-swakopmund")).toBeTruthy();
+    expect(screen.queryByLabelText("Loading popular towns")).toBeNull();
+  });
+});
+
+describe("booking a seat", () => {
+  it("goes from Home to a ticket, taking a 25% deposit on the seat fares", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await pickSeats();
+    expect(screen.getByTestId("seat-6")).toBeChecked();
+    expect(screen.getByTestId("seat-7")).toBeChecked();
+    await fillDetails();
+
+    // 2 seats × N$ 280 = N$ 560; 1 bag each is included. Deposit is 25% of the fares.
+    expect(screen.getByTestId("total")).toHaveTextContent("N$ 560");
+    expect(screen.getByTestId("deposit")).toHaveTextContent("N$ 140");
+    expect(screen.getByTestId("balance")).toHaveTextContent("N$ 420");
+    expect(screen.getByTestId("hold-timer")).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Pay N$ 140" }));
+    expect(await screen.findByText("You're booked")).toBeTruthy();
+    expect(screen.getByTestId("at-boarding")).toHaveTextContent("N$ 420");
+    const reference = screen.getByTestId("reference");
+    expect(reference).toHaveTextContent(/LG-[A-Z0-9]{4}/);
+
+    await fireEvent.press(screen.getByRole("button", { name: "Show ticket" }));
+    expect(await screen.findByTestId("ticket-reference")).toHaveTextContent(
+      /LG-[A-Z0-9]{4}/,
+    );
+    expect(screen.getByRole("button", { name: "Share ticket" })).toBeTruthy();
+
+    const [booking] = await backend.listBookings();
+    expect(booking?.seats).toEqual([6, 7]);
+    expect(booking?.passengers.map((p) => p.name)).toContain(
+      "Selma Nghipandulwa",
+    );
+  });
+
+  it("asks for the other passenger's name and number before review", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await pickSeats();
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    await fireEvent.press(
+      await screen.findByRole("button", { name: "Continue" }),
+    );
+    await fireEvent.press(await screen.findByTestId("bags-0"));
+    await fireEvent.press(screen.getByTestId("parcels-0"));
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("Who's travelling?")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("Enter their full name")).toBeTruthy();
+    expect(screen.getByText("Enter your phone number")).toBeTruthy();
+    expect(screen.queryByText("Review and pay")).toBeNull();
+  });
+
+  it("says which seat went when another rider takes it first", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await pickSeats();
+    const departureId = `windhoek~swakopmund~${travelDay()}~0700`;
+    backend.takeSeats(departureId, [7]);
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByTestId("seat-taken")).toHaveTextContent(
+      /^Seat 7 was just taken/,
+    );
+    expect(screen.getByTestId("seat-6")).toBeChecked();
+    expect(screen.getByTestId("seat-7")).not.toBeChecked();
+  });
+
+  it("lets the rider pick seats again when the hold runs out", async () => {
+    await freshApp({
+      signedInAs: "Ndapewa",
+      adjust: (b) => {
+        const hold = b.holdSeats.bind(b);
+        b.holdSeats = async (...args) => ({
+          ...(await hold(...args)),
+          heldUntil: new Date(Date.now() - 1000).toISOString(),
+        });
+      },
+    });
+    await pickSeats();
+    await fillDetails();
+    expect(screen.getByTestId("hold-expired")).toBeTruthy();
+    expect(screen.queryByTestId("pay")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Pick seats" }));
+    expect(await screen.findByTestId("seat-6")).toBeTruthy();
+  });
+
+  it("shows nearby days when a day has no trips", async () => {
+    await freshApp({
+      signedInAs: "Ndapewa",
+      adjust: (b) => {
+        const search = b.searchDepartures.bind(b);
+        b.searchDepartures = async (...args) => ({
+          ...(await search(...args)),
+          departures: [],
+        });
+      },
+    });
+    await fireEvent.press(await screen.findByTestId("where-to"));
+    await fireEvent.press(await screen.findByTestId("town-swakopmund"));
+    await fireEvent.press(await screen.findByTestId("find-trips"));
+    expect(await screen.findByTestId("trips-empty")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Change route" })).toBeTruthy();
+  });
+});
+
+describe("a booking", () => {
+  it("can be cancelled, after saying the deposit is kept", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await bookTrip();
+    await fireEvent.press(screen.getByRole("button", { name: "View booking" }));
+    expect(await screen.findByTestId("booking-headline")).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("cancel-booking"));
+    expect(
+      await screen.findByText(
+        "You'll lose your N$ 140 deposit, and you won't be charged the rest. Seats 6 and 7 go back on sale.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Keep booking" })).toBeTruthy();
+    const buttons = screen.getAllByRole("button", { name: "Cancel booking" });
+    await fireEvent.press(buttons[buttons.length - 1]!);
+
+    expect(await screen.findByText("You cancelled this booking")).toBeTruthy();
+    const [booking] = await backend.listBookings();
+    expect(booking?.status).toBe("cancelled");
+  });
+
+  it("offers other trips that day when the owner cancels", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await bookTrip();
+    const [booking] = await backend.listBookings();
+    await backend.adjustBooking(booking!.id, { status: "refunded" });
+    await fireEvent.press(screen.getByRole("button", { name: "View booking" }));
+    expect(await screen.findByText("Trip cancelled")).toBeTruthy();
+    expect(await screen.findByText(/other trips that day/i)).toBeTruthy();
+  });
+
+  it("shows the new times when the trip runs late", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await bookTrip();
+    const [booking] = await backend.listBookings();
+    await backend.adjustBooking(booking!.id, { delayMinutes: 25 });
+    await fireEvent.press(screen.getByRole("button", { name: "View booking" }));
+    expect(await screen.findByText("Running 25 minutes late")).toBeTruthy();
+    expect(screen.getByText("07:25")).toBeTruthy();
+  });
+});
+
+describe("Trips", () => {
+  it("shows an empty state that leads back to booking", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await fireEvent.press(await screen.findByRole("tab", { name: "Trips" }));
+    expect(await screen.findByText("No trips booked")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Book seat" }));
+    expect(await screen.findByTestId("town-search")).toBeTruthy();
+  });
+
+  it("lists a booked trip under Upcoming and opens it", async () => {
+    let reference = "";
+    await freshApp({
+      signedInAs: "Ndapewa",
+      adjust: async (b) => {
+        const departureId = `windhoek~swakopmund~${travelDay()}~0700`;
+        const hold = await b.holdSeats(departureId, [5], "test-hold");
+        const booking = await b.book(
+          {
+            holdId: hold.id,
+            pickup: { type: "point" },
+            dropoff: { type: "point" },
+            bags: 1,
+            parcels: 0,
+            passengers: [{ seat: 5, name: "Ndapewa", isRider: true }],
+          },
+          "test-book",
+        );
+        reference = booking.reference;
+      },
+    });
+    expect(await screen.findByTestId("next-trip")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("tab", { name: "Trips" }));
+    await fireEvent.press(await screen.findByTestId(`booking-${reference}`));
+    expect(await screen.findByText("Your booking")).toBeTruthy();
+    expect(await screen.findByTestId("show-ticket")).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    await fireEvent.press(await screen.findByTestId("segment-past"));
+    expect(await screen.findByText("No past trips yet")).toBeTruthy();
+  });
+});
+
+describe("Account", () => {
+  it("follows the phone by default, and the whole row flips the switch", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await fireEvent.press(await screen.findByRole("tab", { name: "Account" }));
+
+    const phoneSetting = await screen.findByRole("switch", {
+      name: /Use phone setting/,
+    });
+    expect(phoneSetting.props.accessibilityState).toMatchObject({
+      checked: true,
+    });
+    expect(screen.queryByRole("switch", { name: "Dark mode" })).toBeNull();
+
+    await fireEvent.press(phoneSetting);
+    await fireEvent.press(
+      await screen.findByRole("switch", { name: "Dark mode" }),
+    );
+    expect(usePreferences.getState().appearance).toBe("dark");
+  });
+
+  it("asks before signing out, with buttons that name what they do", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await fireEvent.press(await screen.findByRole("tab", { name: "Account" }));
+    await fireEvent.press(await screen.findByTestId("sign-out"));
+
+    expect(await screen.findByText("Sign out of LetsGo?")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Yes" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText("Sign out of LetsGo?")).toBeNull();
+
+    await fireEvent.press(screen.getByTestId("sign-out"));
+    const signOutButtons = await screen.findAllByRole("button", {
+      name: "Sign out",
+    });
+    await fireEvent.press(signOutButtons[signOutButtons.length - 1]!);
+    expect(await screen.findByText("Your phone number")).toBeTruthy();
+    expect(useLocalProfile.getState().firstName).toBeNull();
+  });
+
+  it("asks before leaving a name edit unsaved", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await fireEvent.press(await screen.findByRole("tab", { name: "Account" }));
+    await fireEvent.press(await screen.findByTestId("row-name"));
+    await fireEvent.changeText(
+      await screen.findByTestId("last-name"),
+      "Shikongo",
+    );
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+
+    expect(await screen.findByText("Leave without saving?")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Leave" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+});
+
+describe("saving first, syncing later", () => {
+  it("shows a new name at once and sends it when the connection comes back", async () => {
+    backend = createPreviewBackend(0);
+    await backend.verifyCode(PHONE, "123456");
+    await backend.updateMe({ firstName: "Ndapewa" });
+    setBackend(backend);
+
+    const update = backend.updateMe.bind(backend);
+    let online = false;
+    backend.updateMe = async (changes) => {
+      if (!online) throw new ApiError(0, "NETWORK", "No connection");
+      return update(changes);
+    };
+
+    saveName("Ndapewa", "Shikongo");
+    expect(useLocalProfile.getState().lastName).toBe("Shikongo");
+
+    await flushNow();
+    expect(useOutbox.getState().jobs[0]).toMatchObject({
+      state: "pending",
+      attempts: 1,
+    });
+    expect((await backend.getMe())?.lastName).toBeUndefined();
+
+    online = true;
+    useOutbox.setState((state) => ({
+      jobs: state.jobs.map((job) => ({ ...job, nextAttemptAt: 0 })),
+    }));
+    await flushNow();
+    expect(useOutbox.getState().jobs).toEqual([]);
+    expect((await backend.getMe())?.lastName).toBe("Shikongo");
+  });
+});
