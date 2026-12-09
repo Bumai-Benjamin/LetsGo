@@ -51,7 +51,8 @@ export function RouteMap({
   ).current;
   const placed = useRef(false);
   useEffect(() => {
-    if (!at) return;
+    // Wait for the real size, or the first glide would start from a point in a 0×0 box.
+    if (!at || size.width === 0) return;
     const target = { x: at.x - MARKER / 2, y: at.y - MARKER / 2 };
     if (!placed.current) {
       glide.setValue(target);
@@ -64,7 +65,7 @@ export function RouteMap({
       easing: Easing.out(Easing.quad),
       useNativeDriver: true,
     }).start();
-  }, [at?.x, at?.y, glide]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [at?.x, at?.y, glide, size.width]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const upcoming = nextStop(tracking);
   const near =

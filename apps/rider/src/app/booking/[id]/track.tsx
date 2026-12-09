@@ -12,6 +12,7 @@ import {
 } from "@letsgo/ui";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ChevronLeft, QrCode, Share2, WifiOff } from "lucide-react-native";
+import { useEffect, useState } from "react";
 import { ScrollView, Share, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { DriverCard, firstName } from "../../../components/booking/driver-card";
@@ -189,6 +190,13 @@ export default function TrackScreen() {
   const back = () =>
     router.canGoBack() ? router.back() : router.replace(`/booking/${id}`);
 
+  // A clock for "no signal since…": the payload stays the same when the vehicle goes quiet.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 5_000);
+    return () => clearInterval(timer);
+  }, []);
+
   const failed =
     tracking.error instanceof ApiError &&
     tracking.error.code === "NOT_TRACKABLE";
@@ -216,8 +224,10 @@ export default function TrackScreen() {
     );
   } else {
     const d = b.departure;
-    const headline = trackingHeadline(b, t);
-    const stale = isStale(t) && t.state !== "arrived";
+    const headline = trackingHeadline(b, t, now);
+    // This phone can't reach LetsGo: the map shows the last answer it got.
+    const offline = tracking.isError && !failed;
+    const stale = !offline && isStale(t, now) && t.state !== "arrived";
     const live = b.status === "booked" || b.status === "boarded";
     sheet = (
       <Stack gap="lg">
@@ -233,6 +243,11 @@ export default function TrackScreen() {
             {headline.detail}
           </Text>
         </Stack>
+        {offline ? (
+          <Note icon={WifiOff} tone="warning" testID="tracking-offline">
+            {`You're offline. The map shows the trip as it was at ${formatTime(new Date(tracking.dataUpdatedAt).toISOString())}.`}
+          </Note>
+        ) : null}
         {stale && t.vehicle ? (
           <Note icon={WifiOff} tone="warning" testID="tracking-stale">
             {`No signal from ${firstName(d.driver.name)} since ${formatTime(t.vehicle.at)}. The map shows where the ${vehicleWord(d.vehicle.kind)} was then.`}

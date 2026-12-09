@@ -455,6 +455,28 @@ describe("tracking the trip", () => {
     );
   });
 
+  it("says when this phone is offline, keeping the last map", async () => {
+    const booking = await openTracking((id) =>
+      backend.adjustBooking(id, {
+        departsAt: new Date(Date.now() - 60 * 60_000).toISOString(),
+      }),
+    );
+    await screen.findByTestId("tracking-title");
+    backend.getTracking = async () => {
+      throw new ApiError(0, "NETWORK", "No connection.");
+    };
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ["tracking", booking.id] });
+    });
+    expect(await screen.findByTestId("tracking-offline")).toHaveTextContent(
+      /^You're offline\. The map shows the trip as it was at \d\d:\d\d\.$/,
+    );
+    expect(screen.getByTestId("tracking-title")).toHaveTextContent(
+      /^Arrive about/,
+    );
+    expect(screen.queryByTestId("tracking-stale")).toBeNull();
+  });
+
   it("isn't offered once the booking is cancelled", async () => {
     await freshApp({ signedInAs: "Ndapewa" });
     await bookTrip();
