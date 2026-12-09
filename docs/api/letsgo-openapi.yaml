@@ -1540,6 +1540,10 @@ paths:
       summary: Report a problem or lost item
       tags:
       - Support
+      description: Riders report on a trip that has left or ended (FR-R-22). The app saves the report on the phone first
+        and retries until it's sent; the Idempotency-Key makes sure a retry never files it twice.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -6225,9 +6229,25 @@ components:
       - location
       - status
       - createdAt
+    SupportTopic:
+      type: string
+      enum:
+      - lost_item
+      - driver
+      - payment
+      - route
+      - unsafe
+      - other
+      description: What the rider picked under "What happened?". The ticket kind follows from it (lost_item, payment and
+        other keep their name; driver, route and unsafe are complaints).
     SupportTicketInput:
       type: object
       properties:
+        bookingId:
+          type: string
+          description: The seat booking the report is about
+        topic:
+          $ref: '#/components/schemas/SupportTopic'
         tripId: *id001
         kind:
           type: string
@@ -6236,16 +6256,37 @@ components:
           - lost_item
           - payment
           - other
+          description: Worked out from topic when left out
         description:
           type: string
+          minLength: 10
           maxLength: 2000
+        contactPhone:
+          type: string
+          description: E.164. The number to call back on, when it isn't the one the rider signed in with
       required:
-      - kind
       - description
     SupportTicket:
       type: object
       properties:
         id: *id001
+        bookingId:
+          type: string
+        topic:
+          $ref: '#/components/schemas/SupportTopic'
+        contactPhone:
+          type: string
+        trip:
+          type: object
+          description: The trip the report is about, for the rider's list of reports
+          properties:
+            from:
+              type: string
+            to:
+              type: string
+            departsAt:
+              type: string
+              format: date-time
         tripId: *id001
         kind:
           type: string

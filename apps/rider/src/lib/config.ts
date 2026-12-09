@@ -8,7 +8,11 @@ const apiUrl = (process.env.EXPO_PUBLIC_API_URL ?? "").replace(/\/+$/, "");
 const previewAllowed = __DEV__ || process.env.EXPO_PUBLIC_PREVIEW === "1";
 const configured = Boolean(supabaseUrl && supabaseKey && apiUrl);
 
+/** LetsGo's support line. The real number isn't decided yet; the placeholder is in no one's use. */
+const supportPhone = process.env.EXPO_PUBLIC_SUPPORT_PHONE || "+26461000000";
+
 export const config = {
+  supportPhone,
   supabaseUrl,
   supabaseKey,
   apiUrl,
