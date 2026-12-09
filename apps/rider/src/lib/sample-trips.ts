@@ -384,3 +384,13 @@ export function nearbyCounts(
       count: sampleDepartures(fromId, toId, day).length,
     }));
 }
+
+/**
+ * A made-up mobile number for a sample driver, the same every time for the same name.
+ * Preview only: real numbers come from the API with the rider's own booking.
+ */
+export function sampleDriverPhone(name: string): string {
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) % 10_000_000;
+  return `+26481${String(hash).padStart(7, "0")}`;
+}

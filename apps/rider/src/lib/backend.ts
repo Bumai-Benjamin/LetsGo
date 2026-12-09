@@ -18,6 +18,7 @@ import {
   sampleDepartures,
   sampleSettings,
   sampleTowns,
+  sampleDriverPhone,
 } from "./sample-trips";
 import { secureStorage } from "./secure-storage";
 import {
@@ -476,6 +477,7 @@ export function createPreviewBackend(
         cardLast4: "4242",
         bookedAt: new Date().toISOString(),
         ticketCode: `LETSGO1|${reference}|${hold.seats.join(",")}|${departure.id}`,
+        driverPhone: sampleDriverPhone(departure.driver.name),
       };
       state.holds = state.holds.filter((h) => h.id !== hold.id);
       state.bookings = [...state.bookings, booking];
@@ -502,7 +504,8 @@ export function createPreviewBackend(
           "This booking can't be cancelled any more.",
         );
       }
-      const cancelled: Booking = { ...booking, status: "cancelled" };
+      const { driverPhone: _, ...rest } = booking;
+      const cancelled: Booking = { ...rest, status: "cancelled" };
       state.bookings = state.bookings.map((b) => (b.id === id ? cancelled : b));
       await save();
       return cancelled;
@@ -516,10 +519,19 @@ export function createPreviewBackend(
           : {}),
         ...(change.departsAt ? { departsAt: change.departsAt } : {}),
       };
+      const status = change.status ?? booking.status;
+      const { driverPhone, ...rest } = booking;
       const updated: Booking = {
-        ...booking,
+        ...rest,
         departure,
-        ...(change.status ? { status: change.status } : {}),
+        status,
+        // Like the API: the driver's number only while the booking is live.
+        ...(status === "booked" || status === "boarded"
+          ? {
+              driverPhone:
+                driverPhone ?? sampleDriverPhone(departure.driver.name),
+            }
+          : {}),
       };
       state.bookings = state.bookings.map((b) => (b.id === id ? updated : b));
       await save();

@@ -5259,6 +5259,11 @@ components:
         ticketCode:
           type: string
           description: Shown as a QR code; the driver app checks it at boarding without signal
+        driverPhone:
+          type: string
+          example: '+264812345678'
+          description: The driver's number in E.164 so the rider can call them (FR-R-13). Sent only while the booking is
+            booked or boarded, and never with search results.
     Error:
       type: object
       properties:
