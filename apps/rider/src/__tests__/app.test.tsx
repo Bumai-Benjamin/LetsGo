@@ -30,6 +30,10 @@ jest.mock("expo-location", () => ({
   requestForegroundPermissionsAsync: jest.fn(async () => ({
     status: "granted",
   })),
+  getForegroundPermissionsAsync: jest.fn(async () => ({
+    status: "granted",
+    canAskAgain: true,
+  })),
   getCurrentPositionAsync: jest.fn(async () => ({
     coords: { latitude: -21.95, longitude: 16.2 },
   })),
@@ -529,9 +533,14 @@ describe("SOS", () => {
         "The LetsGo safety team has your live location and trip details, and will call you on +264 81 234 5678.",
       ),
     ).toBeTruthy();
-    const [alert] = backend.sosAlerts();
-    expect(alert).toMatchObject({ bookingId: booking.id, status: "open" });
-    expect(alert!.locations.length).toBeGreaterThan(0);
+    expect(backend.sosAlerts()[0]).toMatchObject({
+      bookingId: booking.id,
+      status: "open",
+    });
+    // The phone's position follows the alert.
+    await waitFor(() =>
+      expect(backend.sosAlerts()[0]!.locations.length).toBeGreaterThan(0),
+    );
 
     await fireEvent.press(screen.getByTestId("im-safe"));
     expect(await screen.findByText("End the alert?")).toBeTruthy();
@@ -566,6 +575,76 @@ describe("SOS", () => {
       await stepSos();
     });
     expect(backend.sosAlerts()).toHaveLength(1);
+  });
+
+  it("shows the end as pending without signal, and can keep the alert instead", async () => {
+    await openSos((b) => {
+      b.endSos = async () => {
+        throw new ApiError(0, "NETWORK", "No connection.");
+      };
+    });
+    await fireEvent.press(screen.getByTestId("send-alert"));
+    await screen.findByText("Alert sent");
+    await fireEvent.press(screen.getByTestId("im-safe"));
+    await fireEvent.press(
+      await screen.findByRole("button", { name: "End alert" }),
+    );
+    await fireEvent.press(
+      await screen.findByRole("button", { name: "SOS alert is on. Open it" }),
+    );
+    expect(await screen.findByText("Ending alert")).toBeTruthy();
+    expect(backend.sosAlerts()[0]?.status).toBe("open");
+    await fireEvent.press(screen.getByTestId("keep-alert"));
+    expect(await screen.findByText("Alert sent")).toBeTruthy();
+    expect(useSos.getState().alert?.phase).toBe("sent");
+  });
+
+  it("lets go of an alert the server no longer has", async () => {
+    await openSos((b) => {
+      b.endSos = async () => {
+        throw new ApiError(404, "NOT_FOUND", "No such alert.");
+      };
+    });
+    await fireEvent.press(screen.getByTestId("send-alert"));
+    await screen.findByText("Alert sent");
+    await fireEvent.press(screen.getByTestId("im-safe"));
+    await fireEvent.press(
+      await screen.findByRole("button", { name: "End alert" }),
+    );
+    await waitFor(() => expect(useSos.getState().alert).toBeNull());
+  });
+
+  it("shows an alert that's on after a restart, and keeps the rider from signing out", async () => {
+    await freshApp({
+      signedInAs: "Ndapewa",
+      adjust: async (b) => {
+        const alert = await b.sendSos(
+          {
+            bookingId: null,
+            location: null,
+            raisedAt: new Date().toISOString(),
+          },
+          "11111111-1111-4111-8111-111111111111",
+        );
+        useSos.setState({
+          alert: {
+            key: "11111111-1111-4111-8111-111111111111",
+            bookingId: null,
+            raisedAt: Date.now(),
+            location: null,
+            phase: "sent",
+            serverId: alert.id,
+            attempts: 0,
+          },
+        });
+      },
+    });
+    expect(await screen.findByTestId("sos-banner")).toBeTruthy();
+    await fireEvent.press(await screen.findByRole("tab", { name: "Account" }));
+    await fireEvent.press(await screen.findByTestId("sign-out"));
+    expect(await screen.findByText("Your SOS alert is on")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Open alert" }));
+    expect(await screen.findByText("Alert sent")).toBeTruthy();
   });
 
   it("offers the police line", async () => {

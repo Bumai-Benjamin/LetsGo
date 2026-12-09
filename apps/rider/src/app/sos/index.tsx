@@ -12,8 +12,6 @@ import { Phone, Siren, X } from "lucide-react-native";
 import { ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { callNumber } from "../../components/booking/driver-card";
-import type { Tracking } from "../../lib/booking-types";
-import { queryClient } from "../../lib/query";
 import { POLICE, useSos } from "../../lib/sos";
 
 /** Asks before raising an SOS alert, and offers the police line (FR-R-16). */
@@ -28,11 +26,8 @@ export default function SosScreen() {
   if (active) return <Redirect href="/sos/sent" />;
 
   const send = () => {
-    // The rider is in the vehicle: its last position goes at once, the phone's follows.
-    const tracking = booking
-      ? queryClient.getQueryData<Tracking>(["tracking", booking])
-      : undefined;
-    raise(booking ?? null, tracking?.vehicle?.position ?? null);
+    // Goes at once; the server adds the vehicle's position and the phone's follows.
+    raise(booking ?? null);
     router.replace("/sos/sent");
   };
 

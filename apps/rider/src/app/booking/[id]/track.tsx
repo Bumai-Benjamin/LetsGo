@@ -25,6 +25,7 @@ import type {
 } from "../../../lib/booking-types";
 import { formatTime } from "../../../lib/dates";
 import { useBooking, useTracking } from "../../../lib/queries";
+import { askForLocation } from "../../../lib/location";
 import { useSos } from "../../../lib/sos";
 import { isStale, nextStop } from "../../../lib/tracking";
 import { ApiError } from "../../../lib/types";
@@ -194,6 +195,8 @@ export default function TrackScreen() {
 
   // A clock for "no signal since…": the payload stays the same when the vehicle goes quiet.
   const [now, setNow] = useState(() => Date.now());
+  // Ask now, calmly, so an SOS never waits on the permission prompt.
+  useEffect(() => void askForLocation(), []);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 5_000);
     return () => clearInterval(timer);

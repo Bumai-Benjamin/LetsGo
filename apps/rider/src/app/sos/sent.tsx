@@ -44,15 +44,25 @@ export default function SosSentScreen() {
   const toast = useToast();
   const alert = useSos((state) => state.alert);
   const end = useSos((state) => state.end);
+  const resume = useSos((state) => state.resume);
   const phone = useSession((state) => state.phone);
   const [asking, setAsking] = useState(false);
 
   if (!alert) return <Redirect href="/" />;
-  // Ending carries on in the background while the screen closes.
-  if (alert.phase === "ending") return null;
   const confirmed = alert.phase === "sent";
+  // I'm safe was tapped but hasn't reached the server yet (no signal).
+  const ending = alert.phase === "ending";
   const leave = () =>
     router.canGoBack() ? router.back() : router.replace("/");
+
+  const title = ending
+    ? "Ending alert"
+    : confirmed
+      ? "Alert sent"
+      : "Sending alert";
+  const text = ending
+    ? "We'll tell the safety team you're safe as soon as there's signal. Changed your mind? Keep the alert on."
+    : `The LetsGo safety team ${confirmed ? "has" : "will get"} your live location and trip details, and will call you${phone ? ` on ${formatInternational(phone)}` : ""}.`;
 
   return (
     <SafeAreaView
@@ -68,7 +78,7 @@ export default function SosSentScreen() {
       >
         <IconButton
           icon={ChevronLeft}
-          accessibilityLabel="Back, the alert stays on"
+          accessibilityLabel={ending ? "Back" : "Back, the alert stays on"}
           onPress={leave}
           testID="back"
         />
@@ -81,7 +91,7 @@ export default function SosSentScreen() {
             width: 72,
             height: 72,
             borderRadius: 36,
-            backgroundColor: confirmed ? colors.link : colors.danger,
+            backgroundColor: confirmed || ending ? colors.link : colors.danger,
             alignItems: "center",
             justifyContent: "center",
           }}
@@ -90,23 +100,26 @@ export default function SosSentScreen() {
         </View>
         <Stack gap="sm">
           <Text variant="display" accessibilityRole="header" testID="sos-title">
-            {confirmed ? "Alert sent" : "Sending alert"}
+            {title}
           </Text>
-          <Text tone="muted">
-            {`The LetsGo safety team ${confirmed ? "has" : "will get"} your live location and trip details, and will call you${phone ? ` on ${formatInternational(phone)}` : ""}.`}
-          </Text>
+          <Text tone="muted">{text}</Text>
         </Stack>
-        {!confirmed && alert.attempts > 0 ? (
+        {!ending && !confirmed && alert.attempts > 0 ? (
           <Note tone="warning" testID="sos-retrying">
             No signal yet. The alert keeps trying every few seconds until it
             gets through.
           </Note>
         ) : null}
-        <Stack gap="xs">
-          <Fact icon={MapPin} text="Your location is shared live" />
-          <Fact icon={FileText} text="Trip and driver details sent" />
-          <Fact icon={Clock} text="Alert stays on until you're safe" />
-        </Stack>
+        {ending ? null : (
+          <Stack gap="xs">
+            <Fact icon={MapPin} text="Your location is shared live" />
+            <Fact icon={FileText} text="Trip and driver details sent" />
+            <Fact icon={Clock} text="Alert stays on until you're safe" />
+            <Text variant="caption" tone="muted">
+              Keep LetsGo open so your location keeps updating.
+            </Text>
+          </Stack>
+        )}
         <View style={{ flex: 1 }} />
         <Stack gap="md">
           <Button
@@ -116,16 +129,32 @@ export default function SosSentScreen() {
             block
             onPress={() => void callNumber(POLICE, toast)}
           />
-          <Button
-            label="I'm safe"
-            variant="secondary"
-            block
-            onPress={() => setAsking(true)}
-            testID="im-safe"
-          />
-          <Text variant="caption" tone="muted" style={{ textAlign: "center" }}>
-            Tap I'm safe once you're out of danger. It ends the alert.
-          </Text>
+          {ending ? (
+            <Button
+              label="Keep alert"
+              variant="secondary"
+              block
+              onPress={resume}
+              testID="keep-alert"
+            />
+          ) : (
+            <>
+              <Button
+                label="I'm safe"
+                variant="secondary"
+                block
+                onPress={() => setAsking(true)}
+                testID="im-safe"
+              />
+              <Text
+                variant="caption"
+                tone="muted"
+                style={{ textAlign: "center" }}
+              >
+                Tap I'm safe once you're out of danger. It ends the alert.
+              </Text>
+            </>
+          )}
         </Stack>
       </ScrollView>
       <ConfirmDialog
@@ -138,7 +167,7 @@ export default function SosSentScreen() {
         onConfirm={() => {
           setAsking(false);
           end();
-          toast("Alert ended");
+          toast("Ending the alert");
           leave();
         }}
       />
