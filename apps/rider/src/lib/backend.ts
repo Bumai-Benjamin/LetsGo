@@ -9,6 +9,9 @@ import type {
   DepartureDetail,
   DepartureSearch,
   SeatHold,
+  GeoPoint,
+  SosAlert,
+  SosRequest,
   Town,
   Tracking,
 } from "./booking-types";
@@ -77,6 +80,12 @@ export interface Backend {
   cancelBooking(id: string): Promise<Booking>;
   /** Where the vehicle is and when it should arrive (FR-R-12). Polled every 5 seconds. */
   getTracking(bookingId: string): Promise<Tracking>;
+  /** Raises an SOS alert with the safety team. The same key never makes a second alert. */
+  sendSos(request: SosRequest, requestKey: string): Promise<SosAlert>;
+  /** The phone's latest position while the alert is on. */
+  updateSosLocation(alertId: string, location: GeoPoint): Promise<void>;
+  /** The rider is safe: ends the alert. */
+  endSos(alertId: string): Promise<SosAlert>;
 }
 
 const NO_CONNECTION = "No connection. Check your signal and try again.";
@@ -253,6 +262,16 @@ function createLiveBackend(): Backend {
         "GET",
         `/v1/bookings/${encodeURIComponent(bookingId)}/tracking`,
       ),
+    sendSos: (sos, requestKey) =>
+      request<SosAlert>("POST", "/v1/sos", sos, requestKey),
+    updateSosLocation: (alertId, location) =>
+      request<void>(
+        "POST",
+        `/v1/sos/${encodeURIComponent(alertId)}/locations`,
+        location,
+      ),
+    endSos: (alertId) =>
+      request<SosAlert>("POST", `/v1/sos/${encodeURIComponent(alertId)}/end`),
   };
 }
 
@@ -281,6 +300,14 @@ export interface PreviewBackend extends Backend {
   takeSeats(departureId: string, seats: number[]): void;
   /** Stops location updates from the vehicle as if it lost signal this many minutes ago. */
   loseSignal(bookingId: string, minutesAgo: number): void;
+  /** The SOS alerts the safety team would see, with every position the phone sent. */
+  sosAlerts(): PreviewSos[];
+}
+
+export interface PreviewSos extends SosAlert {
+  key: string;
+  bookingId: string | null;
+  locations: GeoPoint[];
 }
 
 /** A departure moved to a new time, with its stops and arrival moved the same amount. */
@@ -410,6 +437,17 @@ export function createPreviewBackend(
   /** Seats other riders took during this session. */
   const takenByOthers = new Map<string, number[]>();
   const signalLost = new Map<string, number>();
+  const sos: PreviewSos[] = [];
+  const sosOrThrow = (id: string) => {
+    const alert = sos.find((a) => a.id === id);
+    if (!alert) throw new ApiError(404, "NOT_FOUND", "No such alert.");
+    return alert;
+  };
+  const publicSos = ({ id, status, createdAt }: PreviewSos): SosAlert => ({
+    id,
+    status,
+    createdAt,
+  });
   const listeners = new Set<() => void>();
   const wait = () =>
     pause > 0
@@ -664,6 +702,32 @@ export function createPreviewBackend(
         signalLost.get(bookingId),
       );
     },
+    async sendSos(request, requestKey) {
+      await wait();
+      const existing = sos.find((a) => a.key === requestKey);
+      if (existing) return publicSos(existing);
+      const alert: PreviewSos = {
+        id: `sos-${sos.length + 1}`,
+        key: requestKey,
+        bookingId: request.bookingId,
+        status: "open",
+        createdAt: new Date().toISOString(),
+        locations: request.location ? [request.location] : [],
+      };
+      sos.push(alert);
+      return publicSos(alert);
+    },
+    async updateSosLocation(alertId, location) {
+      await wait();
+      sosOrThrow(alertId).locations.push(location);
+    },
+    async endSos(alertId) {
+      await wait();
+      const alert = sosOrThrow(alertId);
+      alert.status = "resolved";
+      return publicSos(alert);
+    },
+    sosAlerts: () => sos.map((a) => ({ ...a, locations: [...a.locations] })),
     loseSignal(bookingId, minutesAgo) {
       signalLost.set(bookingId, Date.now() - minutesAgo * 60_000);
     },
