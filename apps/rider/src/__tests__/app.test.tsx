@@ -5,6 +5,7 @@ import {
   fireEvent,
   renderRouter,
   screen,
+  waitFor,
 } from "expo-router/testing-library";
 import { Linking } from "react-native";
 import { AppProviders } from "../components/app-providers";
@@ -21,7 +22,23 @@ import { usePreferences } from "../lib/preferences";
 import { saveName, useLocalProfile } from "../lib/profile";
 import { queryClient } from "../lib/query";
 import { resetSessionForTests, startSession } from "../lib/session";
+import { stepSos, useSos } from "../lib/sos";
 import { flushNow } from "../lib/sync";
+
+jest.mock("expo-location", () => ({
+  Accuracy: { Balanced: 3 },
+  requestForegroundPermissionsAsync: jest.fn(async () => ({
+    status: "granted",
+  })),
+  getForegroundPermissionsAsync: jest.fn(async () => ({
+    status: "granted",
+    canAskAgain: true,
+  })),
+  getCurrentPositionAsync: jest.fn(async () => ({
+    coords: { latitude: -21.95, longitude: 16.2 },
+  })),
+  getLastKnownPositionAsync: jest.fn(async () => null),
+}));
 
 const PHONE = "+264812345678";
 
@@ -67,6 +84,7 @@ beforeEach(async () => {
   resetSessionForTests();
   useLocalProfile.setState({ firstName: null, lastName: null });
   useOutbox.setState({ jobs: [] });
+  useSos.setState({ alert: null });
   usePreferences.setState({ appearance: "system" });
   queryClient.clear();
   // No retries, and no clean-up timers that would keep Jest running after the tests.
@@ -485,6 +503,161 @@ describe("tracking the trip", () => {
     await fireEvent.press(screen.getByRole("button", { name: "View booking" }));
     await screen.findByText("You cancelled this booking");
     expect(screen.queryByTestId("track")).toBeNull();
+  });
+});
+
+describe("SOS", () => {
+  async function openSos(adjust?: (b: PreviewBackend) => void) {
+    await freshApp({ signedInAs: "Ndapewa", adjust });
+    await bookTrip();
+    const [booking] = await backend.listBookings();
+    await backend.adjustBooking(booking!.id, {
+      departsAt: new Date(Date.now() - 100 * 60_000).toISOString(),
+    });
+    await fireEvent.press(screen.getByRole("button", { name: "View booking" }));
+    await fireEvent.press(await screen.findByTestId("track"));
+    await screen.findByTestId("tracking-title");
+    await fireEvent.press(
+      screen.getByRole("button", { name: "SOS. Get help in an emergency" }),
+    );
+    expect(await screen.findByText("Need help?")).toBeTruthy();
+    return booking!;
+  }
+
+  it("sends an alert with the trip and location, and keeps it on until the rider is safe", async () => {
+    const booking = await openSos();
+    await fireEvent.press(screen.getByTestId("send-alert"));
+    expect(await screen.findByText("Alert sent")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "The LetsGo safety team has your live location and trip details, and will call you on +264 81 234 5678.",
+      ),
+    ).toBeTruthy();
+    expect(backend.sosAlerts()[0]).toMatchObject({
+      bookingId: booking.id,
+      status: "open",
+    });
+    // The phone's position follows the alert.
+    await waitFor(() =>
+      expect(backend.sosAlerts()[0]!.locations.length).toBeGreaterThan(0),
+    );
+
+    await fireEvent.press(screen.getByTestId("im-safe"));
+    expect(await screen.findByText("End the alert?")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Keep alert" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "End alert" }));
+    await waitFor(() =>
+      expect(backend.sosAlerts()[0]?.status).toBe("resolved"),
+    );
+    expect(useSos.getState().alert).toBeNull();
+  });
+
+  it("keeps trying when there's no signal, without making a second alert", async () => {
+    let failures = 1;
+    await openSos((b) => {
+      const send = b.sendSos.bind(b);
+      b.sendSos = async (...args) => {
+        if (failures-- > 0) throw new ApiError(0, "NETWORK", "No connection.");
+        return send(...args);
+      };
+    });
+    await fireEvent.press(screen.getByTestId("send-alert"));
+    expect(await screen.findByTestId("sos-retrying")).toBeTruthy();
+    expect(screen.getByTestId("sos-title")).toHaveTextContent("Sending alert");
+    expect(backend.sosAlerts()).toHaveLength(0);
+
+    // The next retry gets through.
+    await act(async () => {
+      await stepSos();
+    });
+    expect(await screen.findByText("Alert sent")).toBeTruthy();
+    await act(async () => {
+      await stepSos();
+    });
+    expect(backend.sosAlerts()).toHaveLength(1);
+  });
+
+  it("shows the end as pending without signal, and can keep the alert instead", async () => {
+    await openSos((b) => {
+      b.endSos = async () => {
+        throw new ApiError(0, "NETWORK", "No connection.");
+      };
+    });
+    await fireEvent.press(screen.getByTestId("send-alert"));
+    await screen.findByText("Alert sent");
+    await fireEvent.press(screen.getByTestId("im-safe"));
+    await fireEvent.press(
+      await screen.findByRole("button", { name: "End alert" }),
+    );
+    await fireEvent.press(
+      await screen.findByRole("button", { name: "SOS alert is on. Open it" }),
+    );
+    expect(await screen.findByText("Ending alert")).toBeTruthy();
+    expect(backend.sosAlerts()[0]?.status).toBe("open");
+    await fireEvent.press(screen.getByTestId("keep-alert"));
+    expect(await screen.findByText("Alert sent")).toBeTruthy();
+    expect(useSos.getState().alert?.phase).toBe("sent");
+  });
+
+  it("lets go of an alert the server no longer has", async () => {
+    await openSos((b) => {
+      b.endSos = async () => {
+        throw new ApiError(404, "NOT_FOUND", "No such alert.");
+      };
+    });
+    await fireEvent.press(screen.getByTestId("send-alert"));
+    await screen.findByText("Alert sent");
+    await fireEvent.press(screen.getByTestId("im-safe"));
+    await fireEvent.press(
+      await screen.findByRole("button", { name: "End alert" }),
+    );
+    await waitFor(() => expect(useSos.getState().alert).toBeNull());
+  });
+
+  it("shows an alert that's on after a restart, and keeps the rider from signing out", async () => {
+    await freshApp({
+      signedInAs: "Ndapewa",
+      adjust: async (b) => {
+        const alert = await b.sendSos(
+          {
+            bookingId: null,
+            location: null,
+            raisedAt: new Date().toISOString(),
+          },
+          "11111111-1111-4111-8111-111111111111",
+        );
+        useSos.setState({
+          alert: {
+            key: "11111111-1111-4111-8111-111111111111",
+            bookingId: null,
+            raisedAt: Date.now(),
+            location: null,
+            phase: "sent",
+            serverId: alert.id,
+            attempts: 0,
+          },
+        });
+      },
+    });
+    expect(await screen.findByTestId("sos-banner")).toBeTruthy();
+    await fireEvent.press(await screen.findByRole("tab", { name: "Account" }));
+    await fireEvent.press(await screen.findByTestId("sign-out"));
+    expect(await screen.findByText("Your SOS alert is on")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Open alert" }));
+    expect(await screen.findByText("Alert sent")).toBeTruthy();
+  });
+
+  it("offers the police line", async () => {
+    const canOpen = jest.spyOn(Linking, "canOpenURL").mockResolvedValue(true);
+    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+    await openSos();
+    expect(
+      screen.getByText("10111 is the Namibian Police emergency line."),
+    ).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Call 10111" }));
+    expect(open).toHaveBeenCalledWith("tel:10111");
+    canOpen.mockRestore();
+    open.mockRestore();
   });
 });
 

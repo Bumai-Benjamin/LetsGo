@@ -23,6 +23,7 @@ import {
 import { useLocalProfile } from "../../lib/profile";
 import { rememberBooking, useBookingSettings } from "../../lib/queries";
 import { ApiError } from "../../lib/types";
+import { newUuid } from "../../lib/ids";
 
 /** Milliseconds left on the seat hold, ticking every second. */
 function useTimeLeft(until: string | undefined): number {
@@ -87,9 +88,7 @@ export default function ReviewScreen() {
   const [paying, setPaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
-  const key = useRef(
-    `booking-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-  );
+  const key = useRef(newUuid());
   const d = draft.departure;
 
   if (!d || !settings.data || !draft.hold)

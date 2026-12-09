@@ -22,6 +22,7 @@ import { formatInternational } from "../../lib/phone";
 import { usePreferences } from "../../lib/preferences";
 import { useLocalProfile, useMe, useProfileSync } from "../../lib/profile";
 import { signOut, useSession } from "../../lib/session";
+import { useSos } from "../../lib/sos";
 
 function NameSync() {
   const { isConnected } = useNetInfo();
@@ -71,6 +72,7 @@ export default function AccountScreen() {
   const appearance = usePreferences((state) => state.appearance);
   const setAppearance = usePreferences((state) => state.setAppearance);
   const unsynced = useProfileSync().state !== "synced";
+  const sosOn = useSos((state) => Boolean(state.alert));
   const [confirming, setConfirming] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   useMe(); // Picks up a name changed on another phone.
@@ -159,24 +161,38 @@ export default function AccountScreen() {
         testID="sign-out"
       />
 
-      <ConfirmDialog
-        visible={confirming}
-        title="Sign out of LetsGo?"
-        message={
-          unsynced
-            ? "Your latest name change hasn't reached LetsGo yet. Signing out now loses it."
-            : "You'll need a new SMS code to sign back in."
-        }
-        confirmLabel="Sign out"
-        destructive
-        onCancel={() => setConfirming(false)}
-        onConfirm={async () => {
-          if (signingOut) return;
-          setSigningOut(true);
-          setConfirming(false);
-          await signOut();
-        }}
-      />
+      {sosOn ? (
+        <ConfirmDialog
+          visible={confirming}
+          title="Your SOS alert is on"
+          message="End it before you sign out, so the safety team knows you're safe."
+          confirmLabel="Open alert"
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => {
+            setConfirming(false);
+            router.push("/sos/sent");
+          }}
+        />
+      ) : (
+        <ConfirmDialog
+          visible={confirming}
+          title="Sign out of LetsGo?"
+          message={
+            unsynced
+              ? "Your latest name change hasn't reached LetsGo yet. Signing out now loses it."
+              : "You'll need a new SMS code to sign back in."
+          }
+          confirmLabel="Sign out"
+          destructive
+          onCancel={() => setConfirming(false)}
+          onConfirm={async () => {
+            if (signingOut) return;
+            setSigningOut(true);
+            setConfirming(false);
+            await signOut();
+          }}
+        />
+      )}
     </Screen>
   );
 }

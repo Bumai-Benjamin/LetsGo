@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { ApiError, type ProfileChanges } from "./types";
+import { newUuid } from "./ids";
 
 /**
  * The outbox: changes the rider makes are saved on the phone first and sent to the
@@ -138,8 +139,8 @@ interface OutboxState {
   clear: () => void;
 }
 
-let counter = 0;
-const newId = () => `${Date.now().toString(36)}-${(counter += 1)}`;
+/** Doubles as the Idempotency-Key for reports, so it's a UUID. */
+const newId = newUuid;
 
 export const useOutbox = create<OutboxState>()(
   persist(

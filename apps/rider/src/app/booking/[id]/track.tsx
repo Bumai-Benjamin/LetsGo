@@ -13,7 +13,7 @@ import {
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ChevronLeft, QrCode, Share2, WifiOff } from "lucide-react-native";
 import { useEffect, useState } from "react";
-import { ScrollView, Share, View } from "react-native";
+import { Pressable, ScrollView, Share, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { DriverCard, firstName } from "../../../components/booking/driver-card";
 import { Note } from "../../../components/booking/parts";
@@ -25,6 +25,8 @@ import type {
 } from "../../../lib/booking-types";
 import { formatTime } from "../../../lib/dates";
 import { useBooking, useTracking } from "../../../lib/queries";
+import { askForLocation } from "../../../lib/location";
+import { useSos } from "../../../lib/sos";
 import { isStale, nextStop } from "../../../lib/tracking";
 import { ApiError } from "../../../lib/types";
 
@@ -185,6 +187,7 @@ export default function TrackScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const booking = useBooking(id);
   const tracking = useTracking(id);
+  const sosOn = useSos((state) => Boolean(state.alert));
   const b = booking.data;
   const t = tracking.data;
   const back = () =>
@@ -192,6 +195,8 @@ export default function TrackScreen() {
 
   // A clock for "no signal since…": the payload stays the same when the vehicle goes quiet.
   const [now, setNow] = useState(() => Date.now());
+  // Ask now, calmly, so an SOS never waits on the permission prompt.
+  useEffect(() => void askForLocation(), []);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 5_000);
     return () => clearInterval(timer);
@@ -311,6 +316,37 @@ export default function TrackScreen() {
               onPress={back}
               testID="back"
             />
+            <View style={{ flex: 1 }} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                sosOn
+                  ? "SOS alert is on. Open it"
+                  : "SOS. Get help in an emergency"
+              }
+              onPress={() =>
+                router.push(
+                  sosOn
+                    ? "/sos/sent"
+                    : `/sos?booking=${encodeURIComponent(id ?? "")}`,
+                )
+              }
+              testID="sos"
+              style={({ pressed }) => ({
+                minHeight: 44,
+                minWidth: 64,
+                paddingHorizontal: space.lg,
+                borderRadius: 22,
+                backgroundColor: colors.danger,
+                alignItems: "center",
+                justifyContent: "center",
+                opacity: pressed ? 0.85 : 1,
+              })}
+            >
+              <Text variant="label" style={{ color: colors.onDanger }}>
+                {sosOn ? "SOS on" : "SOS"}
+              </Text>
+            </Pressable>
           </View>
         </SafeAreaView>
       </View>
