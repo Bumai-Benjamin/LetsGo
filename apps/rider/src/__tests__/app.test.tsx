@@ -6,6 +6,7 @@ import {
   renderRouter,
   screen,
 } from "expo-router/testing-library";
+import { Linking } from "react-native";
 import { AppProviders } from "../components/app-providers";
 import { RootNavigator } from "../components/root-navigator";
 import {
@@ -347,6 +348,48 @@ describe("a booking", () => {
     await fireEvent.press(screen.getByRole("button", { name: "View booking" }));
     expect(await screen.findByText("Running 25 minutes late")).toBeTruthy();
     expect(screen.getByText("07:25")).toBeTruthy();
+  });
+});
+
+describe("calling the driver", () => {
+  it("opens the dialer with the driver's number from the booking", async () => {
+    const canOpen = jest.spyOn(Linking, "canOpenURL").mockResolvedValue(true);
+    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+    await freshApp({ signedInAs: "Ndapewa" });
+    await bookTrip();
+    await fireEvent.press(screen.getByRole("button", { name: "View booking" }));
+    await fireEvent.press(
+      await screen.findByRole("button", { name: "Call Petrus" }),
+    );
+    const [booking] = await backend.listBookings();
+    expect(booking?.driverPhone).toMatch(/^\+26481\d{7}$/);
+    expect(open).toHaveBeenCalledWith(`tel:${booking?.driverPhone}`);
+    canOpen.mockRestore();
+    open.mockRestore();
+  });
+
+  it("shows the number when the device can't make calls", async () => {
+    const canOpen = jest.spyOn(Linking, "canOpenURL").mockResolvedValue(false);
+    await freshApp({ signedInAs: "Ndapewa" });
+    await bookTrip();
+    await fireEvent.press(screen.getByRole("button", { name: "View booking" }));
+    await fireEvent.press(await screen.findByTestId("call-driver"));
+    expect(
+      await screen.findByText(
+        /This device can't make calls\. The number is \+264 81/,
+      ),
+    ).toBeTruthy();
+    canOpen.mockRestore();
+  });
+
+  it("has no Call button once the booking is cancelled", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await bookTrip();
+    const [booking] = await backend.listBookings();
+    await backend.adjustBooking(booking!.id, { status: "cancelled" });
+    await fireEvent.press(screen.getByRole("button", { name: "View booking" }));
+    expect(await screen.findByText("You cancelled this booking")).toBeTruthy();
+    expect(screen.queryByTestId("call-driver")).toBeNull();
   });
 });
 

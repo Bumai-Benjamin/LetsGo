@@ -136,4 +136,9 @@ export interface Booking {
   bookedAt: string;
   /** Text the driver app checks at boarding; works without signal. */
   ticketCode: string;
+  /**
+   * The driver's number (E.164) so the rider can call them (FR-R-13). Sent only while the
+   * booking is booked or boarded; never part of search results.
+   */
+  driverPhone?: string;
 }

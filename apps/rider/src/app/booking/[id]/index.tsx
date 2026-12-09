@@ -14,22 +14,12 @@ import {
   useToast,
 } from "@letsgo/ui";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import {
-  Check,
-  CircleAlert,
-  Clock,
-  QrCode,
-  Star,
-  Wallet,
-} from "lucide-react-native";
+import { Check, CircleAlert, Clock, QrCode, Wallet } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import {
-  CardFrame,
-  Pill,
-  VehicleIcon,
-} from "../../../components/booking/cards";
+import { CardFrame } from "../../../components/booking/cards";
+import { DriverCard, firstName } from "../../../components/booking/driver-card";
 import {
   BackHeader,
   MoneyLine,
@@ -53,10 +43,6 @@ import {
 } from "../../../lib/queries";
 
 const PICKUP_LEAD_MINUTES = 45;
-
-function firstName(name: string) {
-  return name.split(" ")[0] ?? name;
-}
 
 function Step({
   time,
@@ -142,7 +128,6 @@ function Step({
 function ActiveBooking({ b }: { b: Booking }) {
   const router = useRouter();
   const toast = useToast();
-  const { colors } = useTheme();
   const cancel = useCancelBooking();
   const [asking, setAsking] = useState(false);
   const d = b.departure;
@@ -217,38 +202,7 @@ function ActiveBooking({ b }: { b: Booking }) {
         />
       </CardFrame>
 
-      <CardFrame>
-        <Row gap="md">
-          <View
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 22,
-              backgroundColor: colors.accentSoft,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Text variant="label">{d.driver.initials}</Text>
-          </View>
-          <Stack style={{ flex: 1 }}>
-            <Row gap="xs">
-              <Text variant="subtitle">{d.driver.name}</Text>
-              <Text variant="caption" tone="muted">
-                {d.driver.rating.toFixed(1)}
-              </Text>
-              <Star color={colors.accentEdge} fill={colors.accent} size={12} />
-            </Row>
-            <Text variant="caption" tone="muted">
-              {d.vehicle.make} {d.vehicle.model}
-            </Text>
-          </Stack>
-          <Row gap="sm">
-            <VehicleIcon kind={d.vehicle.kind} color={colors.link} size={18} />
-            <Pill text={d.vehicle.plate} tone="info" />
-          </Row>
-        </Row>
-      </CardFrame>
+      <DriverCard departure={d} phone={b.driverPhone} />
 
       <RowGroup>
         <ListRow
