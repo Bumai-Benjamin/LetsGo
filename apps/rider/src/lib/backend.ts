@@ -33,6 +33,11 @@ import {
 } from "./tracking";
 import { secureStorage } from "./secure-storage";
 import {
+  kindForTopic,
+  type SupportTicket,
+  type SupportTicketInput,
+} from "./support";
+import {
   ApiError,
   type ProfileChanges,
   type SavedPlace,
@@ -86,6 +91,13 @@ export interface Backend {
   updateSosLocation(alertId: string, location: GeoPoint): Promise<void>;
   /** The rider is safe: ends the alert. */
   endSos(alertId: string): Promise<SosAlert>;
+  /** The rider's reports, newest first (FR-R-22). */
+  listSupportTickets(): Promise<SupportTicket[]>;
+  /** Files a report on a trip. The same key never files it twice. */
+  createSupportTicket(
+    input: SupportTicketInput,
+    requestKey: string,
+  ): Promise<SupportTicket>;
 }
 
 const NO_CONNECTION = "No connection. Check your signal and try again.";
@@ -272,6 +284,10 @@ function createLiveBackend(): Backend {
       ),
     endSos: (alertId) =>
       request<SosAlert>("POST", `/v1/sos/${encodeURIComponent(alertId)}/end`),
+    listSupportTickets: () =>
+      request<SupportTicket[]>("GET", "/v1/support/tickets"),
+    createSupportTicket: (input, requestKey) =>
+      request<SupportTicket>("POST", "/v1/support/tickets", input, requestKey),
   };
 }
 
@@ -283,6 +299,7 @@ interface PreviewState {
   profile: UserProfile | null;
   holds: SeatHold[];
   bookings: Booking[];
+  tickets: (SupportTicket & { key: string })[];
 }
 
 /** Preview-only levers, so tests and reviews can show a delay or an owner's cancellation. */
@@ -433,6 +450,7 @@ export function createPreviewBackend(
     profile: null,
     holds: [],
     bookings: [],
+    tickets: [],
   };
   /** Seats other riders took during this session. */
   const takenByOthers = new Map<string, number[]>();
@@ -462,6 +480,7 @@ export function createPreviewBackend(
         state = {
           holds: [],
           bookings: [],
+          tickets: [],
           ...(JSON.parse(raw) as Partial<PreviewState>),
         } as PreviewState;
       return state.phone;
@@ -484,6 +503,7 @@ export function createPreviewBackend(
         profile: sameRider ? state.profile : null,
         holds: sameRider ? state.holds : [],
         bookings: sameRider ? state.bookings : [],
+        tickets: sameRider ? state.tickets : [],
       };
       await save();
     },
@@ -726,6 +746,39 @@ export function createPreviewBackend(
       const alert = sosOrThrow(alertId);
       alert.status = "resolved";
       return publicSos(alert);
+    },
+    async listSupportTickets() {
+      await wait();
+      return state.tickets
+        .map(({ key: _key, ...ticket }) => ticket)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    },
+    async createSupportTicket(input, requestKey) {
+      await wait();
+      const existing = state.tickets.find((t) => t.key === requestKey);
+      if (existing) {
+        const { key: _key, ...ticket } = existing;
+        return ticket;
+      }
+      const booking = bookingOrThrow(input.bookingId);
+      const ticket: SupportTicket = {
+        id: `ticket-${state.tickets.length + 1}`,
+        bookingId: input.bookingId,
+        topic: input.topic,
+        kind: kindForTopic(input.topic),
+        description: input.description.trim(),
+        ...(input.contactPhone ? { contactPhone: input.contactPhone } : {}),
+        status: "open",
+        createdAt: new Date().toISOString(),
+        trip: {
+          from: booking.departure.from.name,
+          to: booking.departure.to.name,
+          departsAt: booking.departure.departsAt,
+        },
+      };
+      state.tickets = [...state.tickets, { ...ticket, key: requestKey }];
+      await save();
+      return ticket;
     },
     sosAlerts: () => sos.map((a) => ({ ...a, locations: [...a.locations] })),
     loseSignal(bookingId, minutesAgo) {

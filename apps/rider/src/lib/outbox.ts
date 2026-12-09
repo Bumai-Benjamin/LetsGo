@@ -1,20 +1,35 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import type { SupportTicketInput } from "./support";
 import { ApiError, type ProfileChanges } from "./types";
 import { newUuid } from "./ids";
 
 /**
  * The outbox: changes the rider makes are saved on the phone first and sent to the
- * server when there is signal. Each kind of change has at most one entry; a newer edit
- * folds into the one still waiting so only the latest values are sent.
+ * server when there is signal. A profile edit has at most one entry; a newer edit folds
+ * into the one still waiting so only the latest values are sent. Each report is its own
+ * entry, and its id is the Idempotency-Key, so a retry never files it twice.
  */
-export type OutboxKind = "updateProfile";
+export interface OutboxBodies {
+  updateProfile: ProfileChanges;
+  createSupportTicket: SupportTicketInput;
+}
 
-export interface OutboxJob {
+export type OutboxKind = keyof OutboxBodies;
+
+/** Kinds where a newer change replaces the one still waiting. */
+const FOLDS: Record<OutboxKind, boolean> = {
+  updateProfile: true,
+  createSupportTicket: false,
+};
+
+export type OutboxJob = {
+  [K in OutboxKind]: JobFields & { kind: K; body: OutboxBodies[K] };
+}[OutboxKind];
+
+interface JobFields {
   id: string;
-  kind: OutboxKind;
-  body: ProfileChanges;
   attempts: number;
   /** Goes up each time the body changes, so a send of an older body isn't mistaken for the newest. */
   version: number;
@@ -33,14 +48,16 @@ export function backoff(attempts: number): number {
   return Math.min(2 ** attempts * 1000, 5 * 60_000);
 }
 
-export function addJob(
+export function addJob<K extends OutboxKind>(
   jobs: OutboxJob[],
-  kind: OutboxKind,
-  body: ProfileChanges,
+  kind: K,
+  body: OutboxBodies[K],
   now: number,
   id: string,
 ): OutboxJob[] {
-  const existing = jobs.find((job) => job.kind === kind);
+  const existing = FOLDS[kind]
+    ? jobs.find((job) => job.kind === kind)
+    : undefined;
   if (!existing) {
     return [
       ...jobs,
@@ -53,7 +70,7 @@ export function addJob(
         state: "pending",
         nextAttemptAt: 0,
         createdAt: now,
-      },
+      } as OutboxJob,
     ];
   }
   return jobs.map((job) => {
@@ -66,7 +83,7 @@ export function addJob(
       version: job.version + 1,
       state: "pending",
       nextAttemptAt: 0,
-    };
+    } as OutboxJob;
   });
 }
 
@@ -134,7 +151,8 @@ export function applyOutcomes(
 
 interface OutboxState {
   jobs: OutboxJob[];
-  add: (kind: OutboxKind, body: ProfileChanges) => void;
+  /** Saves a change to send; returns its id. */
+  add: <K extends OutboxKind>(kind: K, body: OutboxBodies[K]) => string;
   retry: (id: string) => void;
   clear: () => void;
 }
@@ -144,12 +162,18 @@ const newId = newUuid;
 
 export const useOutbox = create<OutboxState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       jobs: [],
-      add: (kind, body) =>
+      add: (kind, body) => {
+        const id = newId();
         set((state) => ({
-          jobs: addJob(state.jobs, kind, body, Date.now(), newId()),
-        })),
+          jobs: addJob(state.jobs, kind, body, Date.now(), id),
+        }));
+        // A folded edit keeps the id of the entry already waiting.
+        return (
+          get().jobs.find((job) => job.kind === kind && FOLDS[kind])?.id ?? id
+        );
+      },
       retry: (id) =>
         set((state) => ({
           jobs: state.jobs.map((job) =>
