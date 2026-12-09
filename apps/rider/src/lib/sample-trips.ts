@@ -394,3 +394,24 @@ export function sampleDriverPhone(name: string): string {
   for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) % 10_000_000;
   return `+26481${String(hash).padStart(7, "0")}`;
 }
+
+/** Where the sample towns and stops are, for the tracking map in preview mode. */
+export const samplePositions: Record<string, { lat: number; lng: number }> = {
+  Windhoek: { lat: -22.5609, lng: 17.0658 },
+  Okahandja: { lat: -21.9833, lng: 16.9167 },
+  Karibib: { lat: -21.9333, lng: 15.85 },
+  Swakopmund: { lat: -22.6784, lng: 14.5266 },
+  "Walvis Bay": { lat: -22.9576, lng: 14.5053 },
+  Otjiwarongo: { lat: -20.4637, lng: 16.6477 },
+  Tsumeb: { lat: -19.2333, lng: 17.7167 },
+  Grootfontein: { lat: -19.5667, lng: 18.1167 },
+  Ondangwa: { lat: -17.9167, lng: 15.95 },
+  Oshakati: { lat: -17.7883, lng: 15.7044 },
+  Rundu: { lat: -17.9333, lng: 19.7667 },
+  Rehoboth: { lat: -23.3167, lng: 17.0833 },
+  Mariental: { lat: -24.6333, lng: 17.9667 },
+  Keetmanshoop: { lat: -26.5833, lng: 18.1333 },
+  Gobabis: { lat: -22.45, lng: 18.9667 },
+  "Katima Mulilo": { lat: -17.5, lng: 24.2667 },
+  Lüderitz: { lat: -26.6481, lng: 15.1594 },
+};

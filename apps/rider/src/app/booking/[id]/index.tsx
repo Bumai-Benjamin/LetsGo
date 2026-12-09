@@ -433,6 +433,27 @@ export default function BookingScreen() {
         onBack={() =>
           router.canGoBack() ? router.back() : router.navigate("/trips")
         }
+        right={
+          b && (b.status === "booked" || b.status === "boarded") ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Track trip"
+              onPress={() => router.push(`/booking/${b.id}/track`)}
+              testID="track"
+              style={({ pressed }) => ({
+                minHeight: 44,
+                minWidth: 44,
+                paddingHorizontal: space.sm,
+                justifyContent: "center",
+                opacity: pressed ? 0.7 : 1,
+              })}
+            >
+              <Text variant="label" style={{ color: colors.link }}>
+                Track
+              </Text>
+            </Pressable>
+          ) : undefined
+        }
       />
       <ScrollView
         contentContainerStyle={{
