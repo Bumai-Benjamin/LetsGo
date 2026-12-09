@@ -10,7 +10,9 @@ import type {
   DepartureSearch,
   SeatHold,
   Town,
+  Tracking,
 } from "./booking-types";
+import { addMinutes } from "./dates";
 import { priceBooking } from "./pricing";
 import {
   nearbyCounts,
@@ -19,7 +21,13 @@ import {
   sampleSettings,
   sampleTowns,
   sampleDriverPhone,
+  samplePositions,
 } from "./sample-trips";
+import {
+  PICKUP_LEAD_MINUTES,
+  positionOnTimetable,
+  type TimedStop,
+} from "./tracking";
 import { secureStorage } from "./secure-storage";
 import {
   ApiError,
@@ -67,6 +75,8 @@ export interface Backend {
   getBooking(id: string): Promise<Booking>;
   /** Cancels the rider's booking. The deposit isn't refunded (FR-R-39). */
   cancelBooking(id: string): Promise<Booking>;
+  /** Where the vehicle is and when it should arrive (FR-R-12). Polled every 5 seconds. */
+  getTracking(bookingId: string): Promise<Tracking>;
 }
 
 const NO_CONNECTION = "No connection. Check your signal and try again.";
@@ -238,6 +248,11 @@ function createLiveBackend(): Backend {
       request<Booking>("GET", `/v1/bookings/${encodeURIComponent(id)}`),
     cancelBooking: (id) =>
       request<Booking>("POST", `/v1/bookings/${encodeURIComponent(id)}/cancel`),
+    getTracking: (bookingId) =>
+      request<Tracking>(
+        "GET",
+        `/v1/bookings/${encodeURIComponent(bookingId)}/tracking`,
+      ),
   };
 }
 
@@ -264,6 +279,108 @@ export interface PreviewBackend extends Backend {
   ): Promise<void>;
   /** Marks seats as taken by another rider. */
   takeSeats(departureId: string, seats: number[]): void;
+  /** Stops location updates from the vehicle as if it lost signal this many minutes ago. */
+  loseSignal(bookingId: string, minutesAgo: number): void;
+}
+
+/** A departure moved to a new time, with its stops and arrival moved the same amount. */
+function shiftDeparture(
+  departure: DepartureDetail,
+  departsAt: string,
+): Pick<DepartureDetail, "departsAt" | "arrivesAt" | "stops"> {
+  const minutes = Math.round(
+    (new Date(departsAt).getTime() - new Date(departure.departsAt).getTime()) /
+      60_000,
+  );
+  return {
+    departsAt,
+    arrivesAt: addMinutes(departure.arrivesAt, minutes),
+    stops: departure.stops.map((stop) => ({
+      ...stop,
+      at: addMinutes(stop.at, minutes),
+    })),
+  };
+}
+
+/**
+ * Preview mode's stand-in for the driver's phone: puts the vehicle where the timetable says
+ * it should be. With signalLostAt, the vehicle is frozen where it was at that moment.
+ */
+export function trackBooking(
+  booking: Booking,
+  now: Date,
+  signalLostAt?: number,
+): Tracking {
+  const d = booking.departure;
+  if (!["booked", "boarded", "completed"].includes(booking.status)) {
+    throw new ApiError(
+      409,
+      "NOT_TRACKABLE",
+      "This booking has no trip to follow.",
+    );
+  }
+  const shift = (iso: string) => addMinutes(iso, d.delayMinutes);
+  const position = (name: string) =>
+    samplePositions[name] ?? samplePositions.Windhoek!;
+  const timed: TimedStop[] = [
+    {
+      name: d.from.name,
+      position: position(d.from.name),
+      at: shift(d.departsAt),
+      waitMinutes: 0,
+    },
+    ...d.stops.map((stop) => ({
+      name: stop.name,
+      position: position(stop.name),
+      at: shift(stop.at),
+      waitMinutes: stop.waitMinutes,
+    })),
+    {
+      name: d.to.name,
+      position: position(d.to.name),
+      at: shift(d.arrivesAt),
+      waitMinutes: 0,
+    },
+  ];
+  const departsAt = new Date(shift(d.departsAt)).getTime();
+  const arrivesAt = shift(d.arrivesAt);
+  const startsAt =
+    booking.pickup.type === "door"
+      ? addMinutes(shift(d.departsAt), -PICKUP_LEAD_MINUTES)
+      : shift(d.departsAt);
+  const heard =
+    signalLostAt !== undefined
+      ? new Date(Math.min(signalLostAt, now.getTime()))
+      : now;
+  const time = now.getTime();
+  const state: Tracking["state"] =
+    booking.status === "completed" || time >= new Date(arrivesAt).getTime()
+      ? "arrived"
+      : time < new Date(startsAt).getTime()
+        ? "not_started"
+        : time < departsAt
+          ? "collecting"
+          : "on_the_way";
+  const vehicle =
+    state === "not_started"
+      ? null
+      : { ...positionOnTimetable(timed, heard), at: heard.toISOString() };
+  return {
+    bookingId: booking.id,
+    state,
+    startsAt,
+    arrivesAt,
+    vehicle,
+    stops: timed.map((stop, i) => ({
+      ...stop,
+      passed:
+        state === "arrived" ||
+        (i === 0
+          ? time >= departsAt
+          : i < timed.length - 1 &&
+            time >= new Date(stop.at).getTime() + stop.waitMinutes * 60_000),
+    })),
+  };
 }
 
 const REFERENCE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -292,6 +409,7 @@ export function createPreviewBackend(
   };
   /** Seats other riders took during this session. */
   const takenByOthers = new Map<string, number[]>();
+  const signalLost = new Map<string, number>();
   const listeners = new Set<() => void>();
   const wait = () =>
     pause > 0
@@ -517,7 +635,9 @@ export function createPreviewBackend(
         ...(change.delayMinutes !== undefined
           ? { delayMinutes: change.delayMinutes }
           : {}),
-        ...(change.departsAt ? { departsAt: change.departsAt } : {}),
+        ...(change.departsAt
+          ? shiftDeparture(booking.departure, change.departsAt)
+          : {}),
       };
       const status = change.status ?? booking.status;
       const { driverPhone, ...rest } = booking;
@@ -535,6 +655,17 @@ export function createPreviewBackend(
       };
       state.bookings = state.bookings.map((b) => (b.id === id ? updated : b));
       await save();
+    },
+    async getTracking(bookingId) {
+      await wait();
+      return trackBooking(
+        bookingOrThrow(bookingId),
+        new Date(),
+        signalLost.get(bookingId),
+      );
+    },
+    loseSignal(bookingId, minutesAgo) {
+      signalLost.set(bookingId, Date.now() - minutesAgo * 60_000);
     },
     takeSeats(departureId, seats) {
       takenByOthers.set(departureId, [

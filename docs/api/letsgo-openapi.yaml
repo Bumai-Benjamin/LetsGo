@@ -326,6 +326,37 @@ paths:
           $ref: '#/components/responses/NotFound'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+  /bookings/{bookingId}/tracking:
+    get:
+      operationId: getBookingTracking
+      summary: Where the vehicle is and when it should arrive
+      tags:
+      - Seat booking
+      description: For the rider's own booking (FR-R-12). The app asks every 5 seconds while the tracking screen is open;
+        the live connection will push the same object later. The vehicle shows from the first door-to-door pickup, or
+        from departure for riders boarding at the pickup point, until arrival. Without signal the last known position is
+        returned with the time it was sent. 409 NOT_TRACKABLE for a cancelled, refunded or missed booking.
+      parameters:
+      - name: bookingId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tracking'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /bookings/{bookingId}/cancel:
     post:
       operationId: cancelBooking
@@ -5140,6 +5171,89 @@ components:
           description: E.164; required for everyone but the rider
         isRider:
           type: boolean
+    GeoPoint:
+      type: object
+      required:
+      - lat
+      - lng
+      properties:
+        lat:
+          type: number
+        lng:
+          type: number
+    Tracking:
+      type: object
+      required:
+      - bookingId
+      - state
+      - startsAt
+      - arrivesAt
+      - vehicle
+      - stops
+      properties:
+        bookingId:
+          type: string
+        state:
+          type: string
+          enum:
+          - not_started
+          - collecting
+          - on_the_way
+          - arrived
+          description: collecting is the door-to-door pickups before departure
+        startsAt:
+          type: string
+          format: date-time
+          description: When the vehicle starts showing for this rider
+        arrivesAt:
+          type: string
+          format: date-time
+          description: Arrival estimate from the routing service, delay included
+        vehicle:
+          oneOf:
+          - type: 'null'
+          - type: object
+            required:
+            - position
+            - heading
+            - speedKmh
+            - at
+            properties:
+              position:
+                $ref: '#/components/schemas/GeoPoint'
+              heading:
+                type: number
+                description: Degrees clockwise from north
+              speedKmh:
+                type: number
+              at:
+                type: string
+                format: date-time
+                description: When the driver app sent this point
+        stops:
+          type: array
+          description: Origin first, destination last
+          items:
+            type: object
+            required:
+            - name
+            - position
+            - at
+            - waitMinutes
+            - passed
+            properties:
+              name:
+                type: string
+              position:
+                $ref: '#/components/schemas/GeoPoint'
+              at:
+                type: string
+                format: date-time
+                description: Planned time there, delay included
+              waitMinutes:
+                type: integer
+              passed:
+                type: boolean
     BookingRequest:
       type: object
       required:

@@ -14,7 +14,7 @@ import {
   setBackend,
   type PreviewBackend,
 } from "../lib/backend";
-import { addDays, dayKey, fromDayKey } from "../lib/dates";
+import { addDays, dayKey, formatTime, fromDayKey } from "../lib/dates";
 import { ApiError } from "../lib/types";
 import { useOutbox } from "../lib/outbox";
 import { usePreferences } from "../lib/preferences";
@@ -390,6 +390,79 @@ describe("calling the driver", () => {
     await fireEvent.press(screen.getByRole("button", { name: "View booking" }));
     expect(await screen.findByText("You cancelled this booking")).toBeTruthy();
     expect(screen.queryByTestId("call-driver")).toBeNull();
+  });
+});
+
+describe("tracking the trip", () => {
+  async function openTracking(change?: (id: string) => Promise<void> | void) {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await bookTrip();
+    const [booking] = await backend.listBookings();
+    await change?.(booking!.id);
+    await fireEvent.press(screen.getByRole("button", { name: "View booking" }));
+    await fireEvent.press(await screen.findByTestId("track"));
+    return booking!;
+  }
+
+  it("says when tracking starts before the trip has left", async () => {
+    await openTracking();
+    expect(await screen.findByText("Tracking starts at 07:00")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "You'll see the minibus on the map from when it leaves Wernhil Park at 07:00.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("vehicle-marker")).toBeNull();
+  });
+
+  it("shows the vehicle on the way, the next stop and the arrival estimate", async () => {
+    const booking = await openTracking((id) =>
+      backend.adjustBooking(id, {
+        departsAt: new Date(Date.now() - 100 * 60_000).toISOString(),
+      }),
+    );
+    const [moved] = await backend.listBookings();
+    expect(
+      await screen.findByText(
+        `Arrive about ${formatTime(moved!.departure.arrivesAt)}`,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByTestId("tracking-detail")).toHaveTextContent(
+      "On the way · 15 min stop in Karibib, then Swakopmund",
+    );
+    await fireEvent(screen.getByTestId("route-map"), "layout", {
+      nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 420 } },
+    });
+    expect(
+      await screen.findByLabelText("Your minibus, on the way to Karibib"),
+    ).toBeTruthy();
+    expect(
+      screen.getByLabelText("Passed Windhoek, Okahandja; next Karibib"),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Call Petrus" })).toBeTruthy();
+    expect(booking.reference).toMatch(/^LG-/);
+  });
+
+  it("says when the vehicle has lost signal", async () => {
+    await openTracking(async (id) => {
+      await backend.adjustBooking(id, {
+        departsAt: new Date(Date.now() - 60 * 60_000).toISOString(),
+      });
+      backend.loseSignal(id, 5);
+    });
+    expect(await screen.findByTestId("tracking-stale")).toHaveTextContent(
+      /^No signal from Petrus since \d\d:\d\d\. The map shows where the minibus was then\.$/,
+    );
+  });
+
+  it("isn't offered once the booking is cancelled", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await bookTrip();
+    const [booking] = await backend.listBookings();
+    await backend.adjustBooking(booking!.id, { status: "cancelled" });
+    await fireEvent.press(screen.getByRole("button", { name: "View booking" }));
+    await screen.findByText("You cancelled this booking");
+    expect(screen.queryByTestId("track")).toBeNull();
   });
 });
 

@@ -90,3 +90,18 @@ export function useCancelBooking() {
     onSuccess: rememberBooking,
   });
 }
+
+/**
+ * The vehicle's position and arrival estimate, every 5 seconds while the screen is open
+ * (FR-R-12). The live connection will push these later; polling keeps the same shape.
+ */
+export function useTracking(bookingId: string | undefined) {
+  return useQuery({
+    queryKey: ["tracking", bookingId],
+    queryFn: () => getBackend().getTracking(bookingId!),
+    enabled: Boolean(bookingId),
+    refetchInterval: 5_000,
+    // Without signal, keep showing the last position instead of an error.
+    retry: false,
+  });
+}
