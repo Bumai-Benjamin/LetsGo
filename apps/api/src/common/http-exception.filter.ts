@@ -13,6 +13,8 @@ export interface ApiError {
   code: string;
   message: string;
   details?: Record<string, unknown>;
+  /** SEAT_TAKEN: the seats someone else got first (SeatTakenError in the API spec). */
+  seats?: number[];
 }
 
 const DEFAULT_CODES: Record<number, string> = {
@@ -75,6 +77,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
     };
     if (typeof fromObject.details === "object" && fromObject.details !== null) {
       body.details = fromObject.details as Record<string, unknown>;
+    }
+    if (
+      Array.isArray(fromObject.seats) &&
+      fromObject.seats.every((seat) => Number.isInteger(seat))
+    ) {
+      body.seats = fromObject.seats as number[];
     }
     return { status, body };
   }

@@ -276,6 +276,7 @@ export const bookings = pgTable("bookings", {
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" })
     .defaultNow()
     .notNull(),
+  largeItems: text("large_items"),
 });
 
 export const departureEvents = pgTable("departure_events", {
@@ -477,6 +478,7 @@ export const payments = pgTable("payments", {
     .defaultNow()
     .notNull(),
   settledAt: timestamp("settled_at", { withTimezone: true, mode: "string" }),
+  cardLast4: text("card_last4"),
 });
 
 export const payouts = pgTable("payouts", {
@@ -546,6 +548,7 @@ export const routePoints = pgTable("route_points", {
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" })
     .defaultNow()
     .notNull(),
+  waitMinutes: smallint("wait_minutes").default(0).notNull(),
 });
 
 export const routes = pgTable("routes", {
