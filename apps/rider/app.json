@@ -39,6 +39,12 @@
             "backgroundColor": "#0F1520"
           }
         }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "LetsGo uses your location for door-to-door pickups, and sends it with an SOS alert so the safety team can find you."
+        }
       ]
     ]
   }

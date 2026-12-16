@@ -5,6 +5,7 @@ import { useOutbox } from "./outbox";
 import { usePreferences } from "./preferences";
 import { useLocalProfile } from "./profile";
 import { queryClient } from "./query";
+import { useSos } from "./sos";
 
 type Status = "loading" | "signedOut" | "signedIn";
 
@@ -23,6 +24,8 @@ function endSessionHere(): void {
   useSession.setState({ status: "signedOut", phone: null });
   useLocalProfile.getState().clear();
   useOutbox.getState().clear();
+  // Another rider may sign in on this phone; staff still see the alert on the dashboard.
+  useSos.getState().clear();
   queryClient.clear();
 }
 

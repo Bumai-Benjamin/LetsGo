@@ -142,3 +142,59 @@ export interface Booking {
    */
   driverPhone?: string;
 }
+
+/** A point on the map, in degrees. */
+export interface GeoPoint {
+  lat: number;
+  lng: number;
+}
+
+/** One town on the way, from where the rider boards to where they get off. */
+export interface TrackingStop {
+  name: string;
+  position: GeoPoint;
+  /** Planned time there, delay included. */
+  at: string;
+  waitMinutes: number;
+  passed: boolean;
+}
+
+/** Where the vehicle was last heard from. */
+export interface VehiclePosition {
+  position: GeoPoint;
+  /** Degrees clockwise from north. */
+  heading: number;
+  speedKmh: number;
+  /** When the driver app sent this point. */
+  at: string;
+}
+
+/**
+ * Live trip progress for one booking (FR-R-12). not_started: before the driver sets off;
+ * collecting: door-to-door pickups before departure; on_the_way: between towns; arrived.
+ */
+export interface Tracking {
+  bookingId: string;
+  state: "not_started" | "collecting" | "on_the_way" | "arrived";
+  /** When the map starts showing the vehicle for this rider. */
+  startsAt: string;
+  /** Arrival estimate from the routing service, delay included. */
+  arrivesAt: string;
+  vehicle: VehiclePosition | null;
+  /** Origin first, destination last. */
+  stops: TrackingStop[];
+}
+
+/** What the phone sends when the rider presses Send alert (FR-R-16). */
+export interface SosRequest {
+  bookingId: string | null;
+  /** The phone's position, or null without permission or a fix; the server then uses the vehicle's. */
+  location: GeoPoint | null;
+  raisedAt: string;
+}
+
+export interface SosAlert {
+  id: string;
+  status: "open" | "acknowledged" | "resolved";
+  createdAt: string;
+}

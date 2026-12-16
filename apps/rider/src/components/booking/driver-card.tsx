@@ -14,10 +14,10 @@ export function firstName(name: string): string {
  * place calls (a tablet, the web preview), says so and shows the number instead.
  */
 export async function callNumber(
-  e164: string,
+  number: string,
   onUnavailable: (message: string) => void,
 ): Promise<void> {
-  const url = `tel:${e164}`;
+  const url = `tel:${number}`;
   try {
     if (await Linking.canOpenURL(url)) {
       await Linking.openURL(url);
@@ -27,7 +27,7 @@ export async function callNumber(
     // Fall through to the message below.
   }
   onUnavailable(
-    `This device can't make calls. The number is ${formatInternational(e164)}.`,
+    `This device can't make calls. The number is ${number.startsWith("+") ? formatInternational(number) : number}.`,
   );
 }
 

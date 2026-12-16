@@ -225,7 +225,7 @@ function ActiveBooking({ b }: { b: Booking }) {
           label="Get help"
           variant="secondary"
           block
-          onPress={() => toast("Help and support open in the next build")}
+          onPress={() => router.push(`/help?booking=${b.id}`)}
         />
         <Button
           label="Cancel booking"
@@ -266,7 +266,6 @@ function ActiveBooking({ b }: { b: Booking }) {
 function CancelledByOwner({ b }: { b: Booking }) {
   const router = useRouter();
   const { colors } = useTheme();
-  const toast = useToast();
   const d = b.departure;
   const day = dayKey(new Date(d.departsAt));
   const others = useDepartures(d.from.id, d.to.id, day);
@@ -334,7 +333,7 @@ function CancelledByOwner({ b }: { b: Booking }) {
         label="Get help"
         variant="secondary"
         block
-        onPress={() => toast("Help and support open in the next build")}
+        onPress={() => router.push(`/help?booking=${b.id}`)}
       />
     </>
   );
@@ -343,7 +342,6 @@ function CancelledByOwner({ b }: { b: Booking }) {
 /** A finished booking: missed, cancelled by the rider, or done. */
 function Finished({ b }: { b: Booking }) {
   const router = useRouter();
-  const toast = useToast();
   const { setRoute, setDate } = useBookingDraft();
   const d = b.departure;
   const content = {
@@ -405,7 +403,7 @@ function Finished({ b }: { b: Booking }) {
         label="Get help"
         variant="secondary"
         block
-        onPress={() => toast("Help and support open in the next build")}
+        onPress={() => router.push(`/help?booking=${b.id}`)}
       />
     </>
   );
@@ -432,6 +430,27 @@ export default function BookingScreen() {
         }
         onBack={() =>
           router.canGoBack() ? router.back() : router.navigate("/trips")
+        }
+        right={
+          b && (b.status === "booked" || b.status === "boarded") ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Track trip"
+              onPress={() => router.push(`/booking/${b.id}/track`)}
+              testID="track"
+              style={({ pressed }) => ({
+                minHeight: 44,
+                minWidth: 44,
+                paddingHorizontal: space.sm,
+                justifyContent: "center",
+                opacity: pressed ? 0.7 : 1,
+              })}
+            >
+              <Text variant="label" style={{ color: colors.link }}>
+                Track
+              </Text>
+            </Pressable>
+          ) : undefined
         }
       />
       <ScrollView

@@ -9,8 +9,13 @@ import type {
   DepartureDetail,
   DepartureSearch,
   SeatHold,
+  GeoPoint,
+  SosAlert,
+  SosRequest,
   Town,
+  Tracking,
 } from "./booking-types";
+import { addMinutes } from "./dates";
 import { priceBooking } from "./pricing";
 import {
   nearbyCounts,
@@ -19,8 +24,19 @@ import {
   sampleSettings,
   sampleTowns,
   sampleDriverPhone,
+  samplePositions,
 } from "./sample-trips";
+import {
+  PICKUP_LEAD_MINUTES,
+  positionOnTimetable,
+  type TimedStop,
+} from "./tracking";
 import { secureStorage } from "./secure-storage";
+import {
+  kindForTopic,
+  type SupportTicket,
+  type SupportTicketInput,
+} from "./support";
 import {
   ApiError,
   type ProfileChanges,
@@ -67,6 +83,21 @@ export interface Backend {
   getBooking(id: string): Promise<Booking>;
   /** Cancels the rider's booking. The deposit isn't refunded (FR-R-39). */
   cancelBooking(id: string): Promise<Booking>;
+  /** Where the vehicle is and when it should arrive (FR-R-12). Polled every 5 seconds. */
+  getTracking(bookingId: string): Promise<Tracking>;
+  /** Raises an SOS alert with the safety team. The same key never makes a second alert. */
+  sendSos(request: SosRequest, requestKey: string): Promise<SosAlert>;
+  /** The phone's latest position while the alert is on. */
+  updateSosLocation(alertId: string, location: GeoPoint): Promise<void>;
+  /** The rider is safe: ends the alert. */
+  endSos(alertId: string): Promise<SosAlert>;
+  /** The rider's reports, newest first (FR-R-22). */
+  listSupportTickets(): Promise<SupportTicket[]>;
+  /** Files a report on a trip. The same key never files it twice. */
+  createSupportTicket(
+    input: SupportTicketInput,
+    requestKey: string,
+  ): Promise<SupportTicket>;
 }
 
 const NO_CONNECTION = "No connection. Check your signal and try again.";
@@ -238,6 +269,25 @@ function createLiveBackend(): Backend {
       request<Booking>("GET", `/v1/bookings/${encodeURIComponent(id)}`),
     cancelBooking: (id) =>
       request<Booking>("POST", `/v1/bookings/${encodeURIComponent(id)}/cancel`),
+    getTracking: (bookingId) =>
+      request<Tracking>(
+        "GET",
+        `/v1/bookings/${encodeURIComponent(bookingId)}/tracking`,
+      ),
+    sendSos: (sos, requestKey) =>
+      request<SosAlert>("POST", "/v1/sos", sos, requestKey),
+    updateSosLocation: (alertId, location) =>
+      request<void>(
+        "POST",
+        `/v1/sos/${encodeURIComponent(alertId)}/locations`,
+        location,
+      ),
+    endSos: (alertId) =>
+      request<SosAlert>("POST", `/v1/sos/${encodeURIComponent(alertId)}/end`),
+    listSupportTickets: () =>
+      request<SupportTicket[]>("GET", "/v1/support/tickets"),
+    createSupportTicket: (input, requestKey) =>
+      request<SupportTicket>("POST", "/v1/support/tickets", input, requestKey),
   };
 }
 
@@ -249,6 +299,7 @@ interface PreviewState {
   profile: UserProfile | null;
   holds: SeatHold[];
   bookings: Booking[];
+  tickets: (SupportTicket & { key: string })[];
 }
 
 /** Preview-only levers, so tests and reviews can show a delay or an owner's cancellation. */
@@ -264,6 +315,116 @@ export interface PreviewBackend extends Backend {
   ): Promise<void>;
   /** Marks seats as taken by another rider. */
   takeSeats(departureId: string, seats: number[]): void;
+  /** Stops location updates from the vehicle as if it lost signal this many minutes ago. */
+  loseSignal(bookingId: string, minutesAgo: number): void;
+  /** The SOS alerts the safety team would see, with every position the phone sent. */
+  sosAlerts(): PreviewSos[];
+}
+
+export interface PreviewSos extends SosAlert {
+  key: string;
+  bookingId: string | null;
+  locations: GeoPoint[];
+}
+
+/** A departure moved to a new time, with its stops and arrival moved the same amount. */
+function shiftDeparture(
+  departure: DepartureDetail,
+  departsAt: string,
+): Pick<DepartureDetail, "departsAt" | "arrivesAt" | "stops"> {
+  const minutes = Math.round(
+    (new Date(departsAt).getTime() - new Date(departure.departsAt).getTime()) /
+      60_000,
+  );
+  return {
+    departsAt,
+    arrivesAt: addMinutes(departure.arrivesAt, minutes),
+    stops: departure.stops.map((stop) => ({
+      ...stop,
+      at: addMinutes(stop.at, minutes),
+    })),
+  };
+}
+
+/**
+ * Preview mode's stand-in for the driver's phone: puts the vehicle where the timetable says
+ * it should be. With signalLostAt, the vehicle is frozen where it was at that moment.
+ */
+export function trackBooking(
+  booking: Booking,
+  now: Date,
+  signalLostAt?: number,
+): Tracking {
+  const d = booking.departure;
+  if (!["booked", "boarded", "completed"].includes(booking.status)) {
+    throw new ApiError(
+      409,
+      "NOT_TRACKABLE",
+      "This booking has no trip to follow.",
+    );
+  }
+  const shift = (iso: string) => addMinutes(iso, d.delayMinutes);
+  const position = (name: string) =>
+    samplePositions[name] ?? samplePositions.Windhoek!;
+  const timed: TimedStop[] = [
+    {
+      name: d.from.name,
+      position: position(d.from.name),
+      at: shift(d.departsAt),
+      waitMinutes: 0,
+    },
+    ...d.stops.map((stop) => ({
+      name: stop.name,
+      position: position(stop.name),
+      at: shift(stop.at),
+      waitMinutes: stop.waitMinutes,
+    })),
+    {
+      name: d.to.name,
+      position: position(d.to.name),
+      at: shift(d.arrivesAt),
+      waitMinutes: 0,
+    },
+  ];
+  const departsAt = new Date(shift(d.departsAt)).getTime();
+  const arrivesAt = shift(d.arrivesAt);
+  const startsAt =
+    booking.pickup.type === "door"
+      ? addMinutes(shift(d.departsAt), -PICKUP_LEAD_MINUTES)
+      : shift(d.departsAt);
+  const heard =
+    signalLostAt !== undefined
+      ? new Date(Math.min(signalLostAt, now.getTime()))
+      : now;
+  const time = now.getTime();
+  const state: Tracking["state"] =
+    booking.status === "completed" || time >= new Date(arrivesAt).getTime()
+      ? "arrived"
+      : time < new Date(startsAt).getTime()
+        ? "not_started"
+        : time < departsAt
+          ? "collecting"
+          : "on_the_way";
+  const vehicle =
+    state === "not_started"
+      ? null
+      : { ...positionOnTimetable(timed, heard), at: heard.toISOString() };
+  return {
+    bookingId: booking.id,
+    state,
+    startsAt,
+    arrivesAt,
+    vehicle,
+    stops: timed.map((stop, i) => ({
+      ...stop,
+      passed:
+        state === "arrived" ||
+        (i === 0
+          ? time >= departsAt
+          : i < timed.length - 1 &&
+            time >= new Date(stop.at).getTime() + stop.waitMinutes * 60_000),
+    })),
+  };
 }
 
 const REFERENCE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -289,9 +450,22 @@ export function createPreviewBackend(
     profile: null,
     holds: [],
     bookings: [],
+    tickets: [],
   };
   /** Seats other riders took during this session. */
   const takenByOthers = new Map<string, number[]>();
+  const signalLost = new Map<string, number>();
+  const sos: PreviewSos[] = [];
+  const sosOrThrow = (id: string) => {
+    const alert = sos.find((a) => a.id === id);
+    if (!alert) throw new ApiError(404, "NOT_FOUND", "No such alert.");
+    return alert;
+  };
+  const publicSos = ({ id, status, createdAt }: PreviewSos): SosAlert => ({
+    id,
+    status,
+    createdAt,
+  });
   const listeners = new Set<() => void>();
   const wait = () =>
     pause > 0
@@ -306,6 +480,7 @@ export function createPreviewBackend(
         state = {
           holds: [],
           bookings: [],
+          tickets: [],
           ...(JSON.parse(raw) as Partial<PreviewState>),
         } as PreviewState;
       return state.phone;
@@ -328,6 +503,7 @@ export function createPreviewBackend(
         profile: sameRider ? state.profile : null,
         holds: sameRider ? state.holds : [],
         bookings: sameRider ? state.bookings : [],
+        tickets: sameRider ? state.tickets : [],
       };
       await save();
     },
@@ -517,7 +693,9 @@ export function createPreviewBackend(
         ...(change.delayMinutes !== undefined
           ? { delayMinutes: change.delayMinutes }
           : {}),
-        ...(change.departsAt ? { departsAt: change.departsAt } : {}),
+        ...(change.departsAt
+          ? shiftDeparture(booking.departure, change.departsAt)
+          : {}),
       };
       const status = change.status ?? booking.status;
       const { driverPhone, ...rest } = booking;
@@ -535,6 +713,76 @@ export function createPreviewBackend(
       };
       state.bookings = state.bookings.map((b) => (b.id === id ? updated : b));
       await save();
+    },
+    async getTracking(bookingId) {
+      await wait();
+      return trackBooking(
+        bookingOrThrow(bookingId),
+        new Date(),
+        signalLost.get(bookingId),
+      );
+    },
+    async sendSos(request, requestKey) {
+      await wait();
+      const existing = sos.find((a) => a.key === requestKey);
+      if (existing) return publicSos(existing);
+      const alert: PreviewSos = {
+        id: `sos-${sos.length + 1}`,
+        key: requestKey,
+        bookingId: request.bookingId,
+        status: "open",
+        createdAt: new Date().toISOString(),
+        locations: request.location ? [request.location] : [],
+      };
+      sos.push(alert);
+      return publicSos(alert);
+    },
+    async updateSosLocation(alertId, location) {
+      await wait();
+      sosOrThrow(alertId).locations.push(location);
+    },
+    async endSos(alertId) {
+      await wait();
+      const alert = sosOrThrow(alertId);
+      alert.status = "resolved";
+      return publicSos(alert);
+    },
+    async listSupportTickets() {
+      await wait();
+      return state.tickets
+        .map(({ key: _key, ...ticket }) => ticket)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    },
+    async createSupportTicket(input, requestKey) {
+      await wait();
+      const existing = state.tickets.find((t) => t.key === requestKey);
+      if (existing) {
+        const { key: _key, ...ticket } = existing;
+        return ticket;
+      }
+      const booking = bookingOrThrow(input.bookingId);
+      const ticket: SupportTicket = {
+        id: `ticket-${state.tickets.length + 1}`,
+        bookingId: input.bookingId,
+        topic: input.topic,
+        kind: kindForTopic(input.topic),
+        description: input.description.trim(),
+        ...(input.contactPhone ? { contactPhone: input.contactPhone } : {}),
+        status: "open",
+        createdAt: new Date().toISOString(),
+        trip: {
+          from: booking.departure.from.name,
+          to: booking.departure.to.name,
+          departsAt: booking.departure.departsAt,
+        },
+      };
+      state.tickets = [...state.tickets, { ...ticket, key: requestKey }];
+      await save();
+      return ticket;
+    },
+    sosAlerts: () => sos.map((a) => ({ ...a, locations: [...a.locations] })),
+    loseSignal(bookingId, minutesAgo) {
+      signalLost.set(bookingId, Date.now() - minutesAgo * 60_000);
     },
     takeSeats(departureId, seats) {
       takenByOthers.set(departureId, [
