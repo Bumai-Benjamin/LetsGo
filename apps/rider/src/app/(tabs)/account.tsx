@@ -13,7 +13,7 @@ import {
 } from "@letsgo/ui";
 import { useNetInfo } from "@react-native-community/netinfo";
 import { useRouter } from "expo-router";
-import { LogOut, Wrench } from "lucide-react-native";
+import { LifeBuoy, LogOut, Wrench } from "lucide-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { config } from "../../lib/config";
@@ -22,6 +22,7 @@ import { formatInternational } from "../../lib/phone";
 import { usePreferences } from "../../lib/preferences";
 import { useLocalProfile, useMe, useProfileSync } from "../../lib/profile";
 import { signOut, useSession } from "../../lib/session";
+import { useSos } from "../../lib/sos";
 
 function NameSync() {
   const { isConnected } = useNetInfo();
@@ -71,6 +72,10 @@ export default function AccountScreen() {
   const appearance = usePreferences((state) => state.appearance);
   const setAppearance = usePreferences((state) => state.setAppearance);
   const unsynced = useProfileSync().state !== "synced";
+  const sosOn = useSos((state) => Boolean(state.alert));
+  const reportWaiting = useOutbox((state) =>
+    state.jobs.some((job) => job.kind === "createSupportTicket"),
+  );
   const [confirming, setConfirming] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   useMe(); // Picks up a name changed on another phone.
@@ -138,6 +143,16 @@ export default function AccountScreen() {
         ) : null}
       </RowGroup>
 
+      <RowGroup title="Support">
+        <ListRow
+          title="Help"
+          subtitle="Questions, reports and calling LetsGo"
+          icon={LifeBuoy}
+          onPress={() => router.push("/help")}
+          testID="row-help"
+        />
+      </RowGroup>
+
       {__DEV__ || config.preview ? (
         <RowGroup title="Developer">
           <ListRow
@@ -159,24 +174,40 @@ export default function AccountScreen() {
         testID="sign-out"
       />
 
-      <ConfirmDialog
-        visible={confirming}
-        title="Sign out of LetsGo?"
-        message={
-          unsynced
-            ? "Your latest name change hasn't reached LetsGo yet. Signing out now loses it."
-            : "You'll need a new SMS code to sign back in."
-        }
-        confirmLabel="Sign out"
-        destructive
-        onCancel={() => setConfirming(false)}
-        onConfirm={async () => {
-          if (signingOut) return;
-          setSigningOut(true);
-          setConfirming(false);
-          await signOut();
-        }}
-      />
+      {sosOn ? (
+        <ConfirmDialog
+          visible={confirming}
+          title="Your SOS alert is on"
+          message="End it before you sign out, so the safety team knows you're safe."
+          confirmLabel="Open alert"
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => {
+            setConfirming(false);
+            router.push("/sos/sent");
+          }}
+        />
+      ) : (
+        <ConfirmDialog
+          visible={confirming}
+          title="Sign out of LetsGo?"
+          message={
+            unsynced
+              ? "Your latest name change hasn't reached LetsGo yet. Signing out now loses it."
+              : reportWaiting
+                ? "A report you made hasn't reached LetsGo yet. Signing out now loses it."
+                : "You'll need a new SMS code to sign back in."
+          }
+          confirmLabel="Sign out"
+          destructive
+          onCancel={() => setConfirming(false)}
+          onConfirm={async () => {
+            if (signingOut) return;
+            setSigningOut(true);
+            setConfirming(false);
+            await signOut();
+          }}
+        />
+      )}
     </Screen>
   );
 }

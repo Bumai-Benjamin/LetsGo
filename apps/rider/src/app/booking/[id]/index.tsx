@@ -14,22 +14,12 @@ import {
   useToast,
 } from "@letsgo/ui";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import {
-  Check,
-  CircleAlert,
-  Clock,
-  QrCode,
-  Star,
-  Wallet,
-} from "lucide-react-native";
+import { Check, CircleAlert, Clock, QrCode, Wallet } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import {
-  CardFrame,
-  Pill,
-  VehicleIcon,
-} from "../../../components/booking/cards";
+import { CardFrame } from "../../../components/booking/cards";
+import { DriverCard, firstName } from "../../../components/booking/driver-card";
 import {
   BackHeader,
   MoneyLine,
@@ -53,10 +43,6 @@ import {
 } from "../../../lib/queries";
 
 const PICKUP_LEAD_MINUTES = 45;
-
-function firstName(name: string) {
-  return name.split(" ")[0] ?? name;
-}
 
 function Step({
   time,
@@ -142,7 +128,6 @@ function Step({
 function ActiveBooking({ b }: { b: Booking }) {
   const router = useRouter();
   const toast = useToast();
-  const { colors } = useTheme();
   const cancel = useCancelBooking();
   const [asking, setAsking] = useState(false);
   const d = b.departure;
@@ -217,38 +202,7 @@ function ActiveBooking({ b }: { b: Booking }) {
         />
       </CardFrame>
 
-      <CardFrame>
-        <Row gap="md">
-          <View
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 22,
-              backgroundColor: colors.accentSoft,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <Text variant="label">{d.driver.initials}</Text>
-          </View>
-          <Stack style={{ flex: 1 }}>
-            <Row gap="xs">
-              <Text variant="subtitle">{d.driver.name}</Text>
-              <Text variant="caption" tone="muted">
-                {d.driver.rating.toFixed(1)}
-              </Text>
-              <Star color={colors.accentEdge} fill={colors.accent} size={12} />
-            </Row>
-            <Text variant="caption" tone="muted">
-              {d.vehicle.make} {d.vehicle.model}
-            </Text>
-          </Stack>
-          <Row gap="sm">
-            <VehicleIcon kind={d.vehicle.kind} color={colors.link} size={18} />
-            <Pill text={d.vehicle.plate} tone="info" />
-          </Row>
-        </Row>
-      </CardFrame>
+      <DriverCard departure={d} phone={b.driverPhone} />
 
       <RowGroup>
         <ListRow
@@ -271,7 +225,7 @@ function ActiveBooking({ b }: { b: Booking }) {
           label="Get help"
           variant="secondary"
           block
-          onPress={() => toast("Help and support open in the next build")}
+          onPress={() => router.push(`/help?booking=${b.id}`)}
         />
         <Button
           label="Cancel booking"
@@ -312,7 +266,6 @@ function ActiveBooking({ b }: { b: Booking }) {
 function CancelledByOwner({ b }: { b: Booking }) {
   const router = useRouter();
   const { colors } = useTheme();
-  const toast = useToast();
   const d = b.departure;
   const day = dayKey(new Date(d.departsAt));
   const others = useDepartures(d.from.id, d.to.id, day);
@@ -380,7 +333,7 @@ function CancelledByOwner({ b }: { b: Booking }) {
         label="Get help"
         variant="secondary"
         block
-        onPress={() => toast("Help and support open in the next build")}
+        onPress={() => router.push(`/help?booking=${b.id}`)}
       />
     </>
   );
@@ -389,7 +342,6 @@ function CancelledByOwner({ b }: { b: Booking }) {
 /** A finished booking: missed, cancelled by the rider, or done. */
 function Finished({ b }: { b: Booking }) {
   const router = useRouter();
-  const toast = useToast();
   const { setRoute, setDate } = useBookingDraft();
   const d = b.departure;
   const content = {
@@ -451,7 +403,7 @@ function Finished({ b }: { b: Booking }) {
         label="Get help"
         variant="secondary"
         block
-        onPress={() => toast("Help and support open in the next build")}
+        onPress={() => router.push(`/help?booking=${b.id}`)}
       />
     </>
   );
@@ -478,6 +430,27 @@ export default function BookingScreen() {
         }
         onBack={() =>
           router.canGoBack() ? router.back() : router.navigate("/trips")
+        }
+        right={
+          b && (b.status === "booked" || b.status === "boarded") ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Track trip"
+              onPress={() => router.push(`/booking/${b.id}/track`)}
+              testID="track"
+              style={({ pressed }) => ({
+                minHeight: 44,
+                minWidth: 44,
+                paddingHorizontal: space.sm,
+                justifyContent: "center",
+                opacity: pressed ? 0.7 : 1,
+              })}
+            >
+              <Text variant="label" style={{ color: colors.link }}>
+                Track
+              </Text>
+            </Pressable>
+          ) : undefined
         }
       />
       <ScrollView
