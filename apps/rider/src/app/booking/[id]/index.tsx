@@ -225,7 +225,7 @@ function ActiveBooking({ b }: { b: Booking }) {
           label="Get help"
           variant="secondary"
           block
-          onPress={() => toast("Help and support open in the next build")}
+          onPress={() => router.push(`/help?booking=${b.id}`)}
         />
         <Button
           label="Cancel booking"
@@ -266,7 +266,6 @@ function ActiveBooking({ b }: { b: Booking }) {
 function CancelledByOwner({ b }: { b: Booking }) {
   const router = useRouter();
   const { colors } = useTheme();
-  const toast = useToast();
   const d = b.departure;
   const day = dayKey(new Date(d.departsAt));
   const others = useDepartures(d.from.id, d.to.id, day);
@@ -334,7 +333,7 @@ function CancelledByOwner({ b }: { b: Booking }) {
         label="Get help"
         variant="secondary"
         block
-        onPress={() => toast("Help and support open in the next build")}
+        onPress={() => router.push(`/help?booking=${b.id}`)}
       />
     </>
   );
@@ -343,7 +342,6 @@ function CancelledByOwner({ b }: { b: Booking }) {
 /** A finished booking: missed, cancelled by the rider, or done. */
 function Finished({ b }: { b: Booking }) {
   const router = useRouter();
-  const toast = useToast();
   const { setRoute, setDate } = useBookingDraft();
   const d = b.departure;
   const content = {
@@ -405,7 +403,7 @@ function Finished({ b }: { b: Booking }) {
         label="Get help"
         variant="secondary"
         block
-        onPress={() => toast("Help and support open in the next build")}
+        onPress={() => router.push(`/help?booking=${b.id}`)}
       />
     </>
   );

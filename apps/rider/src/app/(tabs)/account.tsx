@@ -13,7 +13,7 @@ import {
 } from "@letsgo/ui";
 import { useNetInfo } from "@react-native-community/netinfo";
 import { useRouter } from "expo-router";
-import { LogOut, Wrench } from "lucide-react-native";
+import { LifeBuoy, LogOut, Wrench } from "lucide-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { config } from "../../lib/config";
@@ -73,6 +73,9 @@ export default function AccountScreen() {
   const setAppearance = usePreferences((state) => state.setAppearance);
   const unsynced = useProfileSync().state !== "synced";
   const sosOn = useSos((state) => Boolean(state.alert));
+  const reportWaiting = useOutbox((state) =>
+    state.jobs.some((job) => job.kind === "createSupportTicket"),
+  );
   const [confirming, setConfirming] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   useMe(); // Picks up a name changed on another phone.
@@ -140,6 +143,16 @@ export default function AccountScreen() {
         ) : null}
       </RowGroup>
 
+      <RowGroup title="Support">
+        <ListRow
+          title="Help"
+          subtitle="Questions, reports and calling LetsGo"
+          icon={LifeBuoy}
+          onPress={() => router.push("/help")}
+          testID="row-help"
+        />
+      </RowGroup>
+
       {__DEV__ || config.preview ? (
         <RowGroup title="Developer">
           <ListRow
@@ -180,7 +193,9 @@ export default function AccountScreen() {
           message={
             unsynced
               ? "Your latest name change hasn't reached LetsGo yet. Signing out now loses it."
-              : "You'll need a new SMS code to sign back in."
+              : reportWaiting
+                ? "A report you made hasn't reached LetsGo yet. Signing out now loses it."
+                : "You'll need a new SMS code to sign back in."
           }
           confirmLabel="Sign out"
           destructive

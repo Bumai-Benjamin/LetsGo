@@ -661,6 +661,171 @@ describe("SOS", () => {
   });
 });
 
+describe("Help and reports", () => {
+  async function openHelp() {
+    await fireEvent.press(await screen.findByRole("tab", { name: "Account" }));
+    await fireEvent.press(await screen.findByTestId("row-help"));
+    expect(await screen.findByText("Help")).toBeTruthy();
+  }
+
+  /** A trip that has happened, so it can be reported on. Made before the app opens. */
+  async function pastTrip(b: PreviewBackend) {
+    const departureId = `windhoek~swakopmund~${travelDay()}~0700`;
+    const hold = await b.holdSeats(departureId, [5], "past-hold");
+    const booking = await b.book(
+      {
+        holdId: hold.id,
+        pickup: { type: "point" },
+        dropoff: { type: "point" },
+        bags: 1,
+        parcels: 0,
+        passengers: [{ seat: 5, name: "Ndapewa", isRider: true }],
+      },
+      "past-book",
+    );
+    await b.adjustBooking(booking.id, { status: "completed" });
+    return booking;
+  }
+
+  it("shows no reports yet, the common questions and the support line", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await openHelp();
+    expect(await screen.findByTestId("reports-empty")).toHaveTextContent(
+      /No reports yet/,
+    );
+    await fireEvent.press(
+      screen.getByRole("button", { name: "How does the deposit work?" }),
+    );
+    expect(
+      await screen.findByText(
+        /^When you book, you pay 25% of the seat fares by card/,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByTestId("call-letsgo")).toBeTruthy();
+  });
+
+  it("reports a lost item on a past trip and lists it", async () => {
+    let booking!: Awaited<ReturnType<typeof pastTrip>>;
+    await freshApp({
+      signedInAs: "Ndapewa",
+      adjust: async (b) => {
+        booking = await pastTrip(b);
+      },
+    });
+    await openHelp();
+    await fireEvent.press(screen.getByTestId("report-problem"));
+    expect(
+      await screen.findByTestId(`trip-${booking.reference}`),
+    ).toBeChecked();
+    expect(screen.getByTestId("add-details")).toBeDisabled();
+    await fireEvent.press(screen.getByTestId("topic-lost_item"));
+    await fireEvent.press(screen.getByTestId("add-details"));
+
+    expect(await screen.findByText("Lost item")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "We'll pass your message to Petrus and call you to arrange getting it back.",
+      ),
+    ).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("send-report"));
+    expect(screen.getByText("Tell us what happened")).toBeTruthy();
+    await fireEvent.changeText(screen.getByTestId("report-description"), "bag");
+    expect(
+      screen.getByText("Add a few more words so we can help"),
+    ).toBeTruthy();
+    await fireEvent.changeText(
+      screen.getByTestId("report-description"),
+      "Black backpack. It has a laptop inside.",
+    );
+    await fireEvent.press(screen.getByTestId("send-report"));
+
+    expect(await screen.findByText("Report sent")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "We've told Petrus and our support team. We'll call you on +264 81 234 5678.",
+      ),
+    ).toBeTruthy();
+    await fireEvent.press(screen.getByTestId("report-done"));
+    expect(
+      await screen.findByLabelText(
+        /^Lost item · Black backpack, Trip to Swakopmund, .+, Open$/,
+      ),
+    ).toBeTruthy();
+    const [ticket] = await backend.listSupportTickets();
+    expect(ticket).toMatchObject({
+      bookingId: booking.id,
+      topic: "lost_item",
+      kind: "lost_item",
+    });
+  });
+
+  it("says when there are no past trips to report on", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await openHelp();
+    await fireEvent.press(screen.getByTestId("report-problem"));
+    expect(await screen.findByText("No past trips")).toBeTruthy();
+  });
+
+  it("points to the police line when the rider felt unsafe", async () => {
+    await freshApp({
+      signedInAs: "Ndapewa",
+      adjust: async (b) => void (await pastTrip(b)),
+    });
+    await openHelp();
+    await fireEvent.press(screen.getByTestId("report-problem"));
+    await fireEvent.press(await screen.findByTestId("topic-unsafe"));
+    await fireEvent.press(screen.getByTestId("add-details"));
+    expect(await screen.findByTestId("unsafe-note")).toHaveTextContent(
+      "If you're in danger now, call 10111 (Namibian Police).",
+    );
+    expect(screen.getByRole("button", { name: "Call 10111" })).toBeTruthy();
+  });
+
+  it("keeps a report that didn't send and sends it on Retry", async () => {
+    let failures = 1;
+    await freshApp({
+      signedInAs: "Ndapewa",
+      adjust: async (b) => {
+        await pastTrip(b);
+        const create = b.createSupportTicket.bind(b);
+        b.createSupportTicket = async (...args) => {
+          if (failures-- > 0)
+            throw new ApiError(422, "REJECTED", "Couldn't file that.");
+          return create(...args);
+        };
+      },
+    });
+    await openHelp();
+    await fireEvent.press(screen.getByTestId("report-problem"));
+    await fireEvent.press(await screen.findByTestId("topic-payment"));
+    await fireEvent.press(screen.getByTestId("add-details"));
+    await fireEvent.changeText(
+      await screen.findByTestId("report-description"),
+      "I was charged the deposit twice for one booking",
+    );
+    await fireEvent.press(screen.getByTestId("send-report"));
+    await fireEvent.press(await screen.findByTestId("report-done"));
+
+    const failed = await screen.findByRole("button", {
+      name: /^Deposit or payment · I was charged the deposit…, Trip to Swakopmund, .+, Not sent yet\. Retry$/,
+    });
+    expect(await backend.listSupportTickets()).toHaveLength(0);
+    await fireEvent.press(failed);
+    expect(await screen.findByLabelText(/, Open$/)).toBeTruthy();
+    expect(await backend.listSupportTickets()).toHaveLength(1);
+  });
+
+  it("opens from a booking's Get help", async () => {
+    await freshApp({ signedInAs: "Ndapewa" });
+    await bookTrip();
+    await fireEvent.press(screen.getByRole("button", { name: "View booking" }));
+    await fireEvent.press(
+      await screen.findByRole("button", { name: "Get help" }),
+    );
+    expect(await screen.findByText(/common questions/i)).toBeTruthy();
+  });
+});
+
 describe("Trips", () => {
   it("shows an empty state that leads back to booking", async () => {
     await freshApp({ signedInAs: "Ndapewa" });

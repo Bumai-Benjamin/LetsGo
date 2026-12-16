@@ -31,6 +31,7 @@ export function RootNavigator() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="book" />
         <Stack.Screen name="booking" />
+        <Stack.Screen name="help" />
         <Stack.Screen
           name="sos"
           options={{ presentation: "fullScreenModal" }}

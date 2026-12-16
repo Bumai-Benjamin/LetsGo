@@ -4,12 +4,18 @@ import { AppState } from "react-native";
 import { getBackend } from "./backend";
 import { flushOutbox, nextDueAt, useOutbox, type OutboxJob } from "./outbox";
 import { queryClient } from "./query";
+import { SUPPORT_TICKETS_KEY } from "./queries";
 
 async function send(job: OutboxJob): Promise<void> {
   switch (job.kind) {
     case "updateProfile": {
       const profile = await getBackend().updateMe(job.body);
       queryClient.setQueryData(["me"], profile);
+      return;
+    }
+    case "createSupportTicket": {
+      await getBackend().createSupportTicket(job.body, job.id);
+      void queryClient.invalidateQueries({ queryKey: SUPPORT_TICKETS_KEY });
       return;
     }
   }
