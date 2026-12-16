@@ -1479,12 +1479,71 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+  /sos/{alertId}/locations:
+    post:
+      operationId: addSosLocation
+      summary: Send the phone's latest position while an alert is on
+      tags:
+      - Safety
+      description: The rider app sends one about every 10 seconds until the alert ends (SDD 8.6).
+      parameters:
+      - name: alertId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LatLng'
+      responses:
+        '204':
+          description: Saved
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /sos/{alertId}/end:
+    post:
+      operationId: endSos
+      summary: End an alert because the rider is safe
+      tags:
+      - Safety
+      description: Marks the alert resolved by the rider and logs it; staff see who ended it. Ending an alert that is
+        already resolved returns it unchanged.
+      parameters:
+      - name: alertId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SosAlert'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /support/tickets:
     post:
       operationId: createTicket
       summary: Report a problem or lost item
       tags:
       - Support
+      description: Riders report on a trip that has left or ended (FR-R-22). The app saves the report on the phone first
+        and retries until it's sent; the Idempotency-Key makes sure a retry never files it twice.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -6117,17 +6176,30 @@ components:
     SosRequest:
       type: object
       properties:
+        bookingId:
+          type:
+          - string
+          - 'null'
+          description: The rider's booking the alert is about, if any (seat booking)
         tripId: *id001
         location:
-          $ref: '#/components/schemas/LatLng'
+          oneOf:
+          - $ref: '#/components/schemas/LatLng'
+          - type: 'null'
+          description: The phone's position. Null without permission or a fix; the server then uses the vehicle's last
+            position.
+        raisedAt:
+          type: string
+          format: date-time
+          description: When the rider pressed Send alert; retries keep the first time
         raisedFrom:
           type: string
           enum:
           - rider
           - driver
+          description: Taken from the signed-in app when left out
       required:
       - location
-      - raisedFrom
     SosAlert:
       type: object
       properties:
@@ -6157,9 +6229,25 @@ components:
       - location
       - status
       - createdAt
+    SupportTopic:
+      type: string
+      enum:
+      - lost_item
+      - driver
+      - payment
+      - route
+      - unsafe
+      - other
+      description: What the rider picked under "What happened?". The ticket kind follows from it (lost_item, payment and
+        other keep their name; driver, route and unsafe are complaints).
     SupportTicketInput:
       type: object
       properties:
+        bookingId:
+          type: string
+          description: The seat booking the report is about
+        topic:
+          $ref: '#/components/schemas/SupportTopic'
         tripId: *id001
         kind:
           type: string
@@ -6168,16 +6256,37 @@ components:
           - lost_item
           - payment
           - other
+          description: Worked out from topic when left out
         description:
           type: string
+          minLength: 10
           maxLength: 2000
+        contactPhone:
+          type: string
+          description: E.164. The number to call back on, when it isn't the one the rider signed in with
       required:
-      - kind
       - description
     SupportTicket:
       type: object
       properties:
         id: *id001
+        bookingId:
+          type: string
+        topic:
+          $ref: '#/components/schemas/SupportTopic'
+        contactPhone:
+          type: string
+        trip:
+          type: object
+          description: The trip the report is about, for the rider's list of reports
+          properties:
+            from:
+              type: string
+            to:
+              type: string
+            departsAt:
+              type: string
+              format: date-time
         tripId: *id001
         kind:
           type: string

@@ -105,3 +105,13 @@ export function useTracking(bookingId: string | undefined) {
     retry: false,
   });
 }
+
+export const SUPPORT_TICKETS_KEY = ["support-tickets"] as const;
+
+/** The rider's reports from the server; ones still on the phone come from the outbox. */
+export function useSupportTickets() {
+  return useQuery({
+    queryKey: SUPPORT_TICKETS_KEY,
+    queryFn: () => getBackend().listSupportTickets(),
+  });
+}

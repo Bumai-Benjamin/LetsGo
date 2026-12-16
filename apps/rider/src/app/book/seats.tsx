@@ -18,9 +18,9 @@ import { formatTime } from "../../lib/dates";
 import { formatMoney, listSeats, seatLabel } from "../../lib/pricing";
 import { useDeparture } from "../../lib/queries";
 import { ApiError } from "../../lib/types";
+import { newUuid } from "../../lib/ids";
 
-const newKey = () =>
-  `hold-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const newKey = newUuid;
 
 /**
  * Pick exact seats on the live seat map (FR-R-30). Continue holds them for 10 minutes

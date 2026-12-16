@@ -21,7 +21,7 @@ function job(overrides: Partial<OutboxJob> = {}): OutboxJob {
     nextAttemptAt: 0,
     createdAt: NOW,
     ...overrides,
-  };
+  } as OutboxJob;
 }
 
 describe("addJob", () => {

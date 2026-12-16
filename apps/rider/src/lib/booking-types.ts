@@ -184,3 +184,17 @@ export interface Tracking {
   /** Origin first, destination last. */
   stops: TrackingStop[];
 }
+
+/** What the phone sends when the rider presses Send alert (FR-R-16). */
+export interface SosRequest {
+  bookingId: string | null;
+  /** The phone's position, or null without permission or a fix; the server then uses the vehicle's. */
+  location: GeoPoint | null;
+  raisedAt: string;
+}
+
+export interface SosAlert {
+  id: string;
+  status: "open" | "acknowledged" | "resolved";
+  createdAt: string;
+}

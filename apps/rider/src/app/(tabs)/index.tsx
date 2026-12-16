@@ -30,6 +30,7 @@ import {
 import { formatMoney, listSeats } from "../../lib/pricing";
 import { useLocalProfile } from "../../lib/profile";
 import { useBookings, useDepartures, useTowns } from "../../lib/queries";
+import { SosBanner } from "../../components/sos-banner";
 
 function greeting(hour = new Date().getHours()): string {
   if (hour < 12) return "Morning";
@@ -459,6 +460,7 @@ export default function HomeScreen() {
       </LinearGradient>
 
       <Stack gap="lg" style={{ paddingHorizontal: 20, marginTop: -72 }}>
+        <SosBanner />
         <BookTile />
         <TripTiles />
         <Popular />
