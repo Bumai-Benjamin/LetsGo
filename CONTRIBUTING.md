@@ -51,6 +51,10 @@ Under **Settings → General → Pull Requests**, also untick **Allow merge comm
 
 On a free GitHub account, rulesets only take effect on public repositories. A private repository needs GitHub Pro or a paid organization plan.
 
+## Database changes
+
+The database schema lives in `supabase/migrations` as SQL files, and those files are the only way to change it. Add a new migration for every change, never edit an applied one, and update `apps/api/src/database/schema.ts` in the same pull request. CI applies all migrations to an empty database and fails if `schema.ts` no longer matches. `supabase/README.md` has the steps.
+
 ## API specs
 
 `docs/api/letsgo-openapi.yaml` (REST) and `docs/api/letsgo-asyncapi.yaml` (live Socket.IO events) are the contract between the apps and the backend. Change them in the same pull request as the code, and CI validates both.
