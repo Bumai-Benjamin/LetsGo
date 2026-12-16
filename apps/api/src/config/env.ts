@@ -27,6 +27,23 @@ export const envSchema = z.object({
     blankAsUndefined,
     z.url({ protocol: /^rediss?$/ }).optional(),
   ),
+  /**
+   * Who takes the card deposit. Only "test" exists until the provider is chosen: it
+   * approves every payment and moves no money.
+   */
+  PAYMENT_PROVIDER: z.enum(["test"]).default("test"),
+  /**
+   * Ed25519 private key (PKCS#8 PEM) that signs QR tickets so the driver app can check
+   * them without signal. Without it a new key is made at each start, and older tickets
+   * stop checking out.
+   */
+  TICKET_SIGNING_KEY: z.preprocess(
+    blankAsUndefined,
+    z
+      .string()
+      .optional()
+      .transform((pem) => pem?.replace(/\\n/g, "\n")),
+  ),
 });
 
 export type Env = z.infer<typeof envSchema>;

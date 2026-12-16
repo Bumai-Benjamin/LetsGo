@@ -16,7 +16,9 @@
     "format:check": "prettier --check .",
     "test:migrations": "bash scripts/test-migrations.sh",
     "validate:asyncapi": "node scripts/validate-asyncapi.mjs",
-    "validate:openapi": "python3 scripts/validate_openapi.py"
+    "validate:openapi": "python3 scripts/validate_openapi.py",
+    "db:sample-trips": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/seed/sample-trips.sql",
+    "db:sample-trips:remove": "psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -f supabase/seed/remove-sample-trips.sql"
   },
   "devDependencies": {
     "@asyncapi/parser": "^3.6.6",
